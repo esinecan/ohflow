@@ -5,12 +5,13 @@
 Feature work goes through a pull request to `main`.
 
 The suite runs on every push to `main` and every pull request, including changes to Markdown.
-It runs the source suite and Worker tests on Ubuntu and Windows, builds one portable ZIP,
-then installs that same ZIP in a temporary directory on both systems. The install check loads
-the CLI, constructs the quickstart campaign and checks the companion Node entry points. The same
-jobs generate the Claude plugin from that ZIP, validate it with a pinned Claude Code CLI and run
-the same check from the plugin's skill folder. It needs no model login and starts no agents. Host
-deployment and vendor installation checks belong to the packages that use those services.
+It runs the source suite and Worker tests on Ubuntu and Windows, builds one portable ZIP and one
+plugin ZIP, then installs that same portable ZIP in a temporary directory on both systems. The
+install check loads the CLI, constructs the quickstart campaign and checks the companion Node
+entry points. The same jobs check the plugin ZIP against OpenAI's upload rules, validate its tree
+with a pinned Claude Code CLI, install it with a pinned Codex CLI and run the same check from the
+plugin's skill folder. It needs no model login and starts no agents. Host deployment and vendor
+installation checks belong to the packages that use those services.
 
 ## Source and package identity
 
@@ -25,9 +26,12 @@ The ZIP contains the complete committed repository under `ohflow/`, including `s
 `RELEASE.json` with the version and source SHA. Timestamps, file order and permissions are
 fixed, and ZIP storage uses no compressor whose output might vary across versions.
 
-The adjacent `manifest.json` records the version, immutable tag, full source SHA, package size,
-package SHA-256 and every source file's SHA-256. The tag is `ohflow-v0.0.N`. No version file is
-committed back to `main`, so a promotion cannot cause another version commit.
+The builder also writes `ohflow-plugin-0.0.N.zip`, the plugin that Anthropic's and OpenAI's
+directories read, with the same fixed storage. [The Anthropic directory section](#anthropic-directory)
+describes its tree. The adjacent `manifest.json` records the version, immutable tag, full source
+SHA, the size and SHA-256 of both ZIPs and every source file's SHA-256. The tag is
+`ohflow-v0.0.N`. No version file is committed back to `main`, so a promotion cannot cause another
+version commit.
 
 Both install jobs consume the candidate built after the source suites. The publisher reuses
 that candidate from the successful suite run. It never rebuilds it. A partial CI rerun may reuse
@@ -86,10 +90,12 @@ The publisher uses code from the trusted default branch and executes no download
 
 One concurrency group serializes publishers. GitHub does not guarantee their order, so the
 publisher also checks ancestry and rejects a delayed older commit. It creates the immutable tag,
-uploads both assets to a draft release, checks the uploaded bytes and publishes the release.
-It verifies that the published release is immutable, re-reads the managed branch, then advances
-it without force. The branch never points at a version whose assets are still being uploaded.
-Then it writes the Claude plugin generated from the same bundle to `claude-plugin`, as
+uploads the assets that `manifest.json` lists to a draft release, checks the uploaded bytes and
+publishes the release. A candidate artifact must hold exactly those files. A release built
+before the plugin ZIP lists two assets, so a retry of it still finds every asset it needs.
+The publisher verifies that the published release is immutable, re-reads the managed branch, then
+advances it without force. The branch never points at a version whose assets are still being
+uploaded. Then it writes the tree of the bundle's plugin ZIP to `claude-plugin`, as
 [the Anthropic directory section](#anthropic-directory) describes. An interrupted publisher can
 leave a draft, a complete release awaiting branch advancement, or an advanced `release` whose
 plugin commit is missing. A retry of the original run completes each of them.
@@ -171,7 +177,7 @@ Publication, review and indexing can finish at different times.
 | SkillsMP | Listing, refresh mechanism and supported branch selection. Default-branch-only indexing requires an explicit source exception. |
 | skills.sh | A tag install whose locked commit equals the manifest source SHA, complete companion files and an update that follows `release`. [The skills.sh section](#skillssh) gives the commands and the results. |
 | Anthropic | A generated plugin on `claude-plugin` that Claude Code validates and loads, the directory's own validation and review, its publish setting, and an update that reaches the listing. [The Anthropic directory section](#anthropic-directory) gives the format and the steps. |
-| OpenAI | Eligibility, supported package format and verified submission/update controls. Portal-only steps stay manual. |
+| OpenAI | A plugin ZIP from the same tree that Codex installs and loads, OpenAI's upload checks and review, and the hand steps of each version that goes to the directory. [The OpenAI plugin directory section](#openai-plugin-directory) gives the format and the steps. |
 
 These adapters own their credentials and vendor manifests. Package creation alone proves no
 directory listing, and a listing without source evidence proves no alignment.
@@ -241,11 +247,15 @@ files and test fixtures over 256 KiB, so the directory reads a generated plugin 
 `claude-plugin` instead. `main` and `release` keep `SKILL.md` at the root, and the skills.sh
 install stays as it is.
 
-`release.claude_plugin` generates the plugin from the verified bundle alone:
+`release.claude_plugin` builds the plugin tree from the committed files alone, and the candidate
+job writes it once as `ohflow-plugin-0.0.N.zip`, under one top-level folder `ohflow/`. Anthropic
+reads the tree from `claude-plugin`, and OpenAI takes the same tree as that ZIP:
 
 | Path in the plugin | Content |
 |---|---|
 | `.claude-plugin/plugin.json` | `release/claude/plugin.json` with `version` set to the release version |
+| `.codex-plugin/plugin.json` | `release/openai/plugin.json` with the name, version, description, author, links, license and keywords of `.claude-plugin/plugin.json`, and release notes that name the version and source SHA |
+| `assets/logo.png` | `release/openai/assets/logo.png`, the listing icon |
 | `README.md` | `release/claude/README.md`, which names what ohflow runs, sends and fetches |
 | `LICENSE` | the repository license |
 | `skills/ohflow/` | every bundle file except `tests/`, `.github/` and `release/`, with `RELEASE.json` |
@@ -253,7 +263,10 @@ install stays as it is.
 The generator checks the directory's documented limits and stops on a breach: the file count,
 file sizes, binary files, incomplete images, names that Windows or macOS refuse, names that differ
 only by case, a top-level `bin/`, a lockfile beside `package.json` at the root, rewriting
-`.gitattributes` entries, the README length, the license and the manifest name. To rehearse it:
+`.gitattributes` entries, the README length, the license and the manifest name. It also checks
+OpenAI's rules, which [the OpenAI plugin directory section](#openai-plugin-directory) lists. A
+bundle built before the plugin ZIP gets its tree from the same generator, without the OpenAI
+paths when its files hold no `release/openai/`. To rehearse it:
 
 ```bash
 python -m release.claude_plugin build --bundle bundle --out claude-plugin
@@ -261,8 +274,9 @@ claude plugin validate --strict claude-plugin
 python -m release.claude_plugin smoke --tree claude-plugin
 ```
 
-After `release` advances, the publisher writes the tree as one commit on `claude-plugin` through
-the Git data API. The commit's parent is the previous tip, the message names the version and the
+After `release` advances, the publisher writes the tree of the bundle's plugin ZIP as one commit on
+`claude-plugin` through the Git data API. It first checks that the ZIP's `skills/ohflow/` holds
+exactly the files of the portable ZIP. The commit's parent is the previous tip, the message names the version and the
 source SHA, and the ref moves without force. Files that match blobs of the source commit are not
 uploaded again. The publisher compares the tree it created with the tree hash it computed
 locally. A retry that finds the same version and tree makes no write. A tip with a newer version
@@ -294,6 +308,55 @@ published version until then. People who add ohflow on claude.ai get it in chat,
 as `ohflow@synced`, in Claude Code sessions signed in with the same account. The skill's
 commands need a computer with Python, git, bash and the harness tools, which Claude Code has.
 
+### OpenAI plugin directory
+
+OpenAI's plugin directory is one directory for ChatGPT and Codex. It takes a plugin as a ZIP upload
+at https://platform.openai.com/plugins, and it has no Git source and no submission API. ohflow
+goes in as a skills-only plugin. ohflow calls local programs, so `.codex-plugin/plugin.json` sets
+`requires_local_executor: true` and the listing carries the Desktop only badge: people install it
+in the ChatGPT desktop app and use it in Codex threads that run on their computer.
+[OpenAI's submission guide](https://developers.openai.com/plugins/deploy/submission) and
+[its page on desktop-only plugins](https://developers.openai.com/plugins/deploy/desktop-only)
+describe both.
+
+`release.openai_plugin check` applies OpenAI's documented upload rules to the bundle's plugin ZIP:
+one top-level folder with no file beside it; at most 5,000 entries, 100 MB, 512 MiB unpacked and
+20 path segments; entries that stay distinct after case and Unicode folding; the Codex manifest's
+required fields and text limits; HTTPS listing links; at most three starter prompts; a square PNG
+icon of 48 to 4096 pixels; a skill description of at most 1,024 characters; no hooks, app or MCP
+configuration; and an identity equal to `.claude-plugin/plugin.json`. `release.openai_plugin smoke`
+installs the ZIP from a local marketplace into a temporary `CODEX_HOME` with the Codex CLI, checks
+that Codex lists the skill `ohflow:ohflow`, and runs the install check from the installed copy:
+
+```bash
+python -m release.openai_plugin check --bundle bundle
+npm install --global @openai/codex@0.160.0
+python -m release.openai_plugin smoke --bundle bundle
+```
+
+`release.openai_plugin record` adds each promotion to the `openai` channel record with status
+`manual_action`, the plugin ZIP's release asset URL as evidence, and a note that the version is not
+marked for OpenAI. The listing follows only the versions that the repository owner marks, because
+every upload gets its own review. The owner submits a marked version by hand:
+
+1. In the OpenAI Platform organization that owns the listing, complete individual verification.
+   The directory shows the verified name as the developer.
+2. On the Plugins page, select Upload new or existing plugin, choose the verified developer
+   identity and upload `ohflow-plugin-0.0.N.zip` from the release. Save the Metadata & Skills
+   findings. Fix a blocking finding in the generator and upload the next version, because a
+   version cannot be uploaded twice.
+3. Check the listing that the upload imported, accept the policy attestations and select Submit
+   for review. A skills-only plugin needs no test cases and no video.
+4. After approval, select Publish plugin, and record the attempt with `release.channels record`
+   for the channel `openai`, as above.
+
+OpenAI's documentation describes what follows, and no ohflow listing has confirmed it yet. Every
+version needs its own upload and review, one review runs at a time, and the owner publishes each
+approved version, which replaces the previous one. If the portal refuses `requires_local_executor`,
+OpenAI asks the submitting organization to contact its OpenAI representative. The portal rewrites
+the uploaded manifest, so a download of the published package can match the release only file by
+file under `skills/ohflow/`.
+
 ## Local rehearsal
 
 Run `python tests/run_tests.py -k release_foundation`. Its isolated git history contains a small
@@ -301,9 +364,11 @@ change and a revert. An API fixture rehearses successful initialization, forward
 failed and cancelled validation, missing smoke checks, wrong source, stale and racing jobs,
 partial upload recovery, immutable identity conflicts and independent channel retries. The same
 tests install the archive outside the checkout and check deterministic bytes despite local edits.
-They also generate the Claude plugin, compare its tree hash with `git write-tree`, break each
-directory limit, run the skill from the plugin, and write, retry, advance and refuse
-`claude-plugin` commits through the fixture.
+They also generate the plugin, compare its tree hash with `git write-tree`, break each Anthropic
+limit and each OpenAI upload rule, run the skill from the plugin, and write, retry, advance and
+refuse `claude-plugin` commits through the fixture. They pack the plugin ZIP, refuse a candidate
+whose files differ from its manifest's list, refuse a plugin ZIP whose skill files differ from the
+portable ZIP, and retry a release from before the plugin ZIP with its two assets.
 
 These checks cover the publisher's decisions. The production acceptance check follows merge:
 observe the actual Actions run, immutable release and protected branch, install its downloaded
