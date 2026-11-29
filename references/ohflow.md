@@ -396,7 +396,7 @@ Line one of each verb's output is its verdict.
 | `base branch` | each workspace is on its base branch |
 | `clean tree` | each workspace's tracked files hold no uncommitted change |
 | `workspace remote` | each workspace's `origin` is the `remote` the workflow names |
-| `worktree path length` | on Windows, a local worktree's root plus the longest path tracked at its base stays under 260 characters, unless the repository sets `core.longpaths` |
+| `worktree path length` | on Windows, a local worktree's root plus the longest path tracked at its base stays under 260 characters, and the root plus the longest directory tracked there stays under 248, unless the repository sets `core.longpaths` |
 | `node_modules source` | a worktree that links `node_modules` as a junction finds the folder it links |
 
 `tests/check_docs.py` fails when this table and the checks that `scripts/ohflow/preflight.py` builds disagree, so a new check needs its row here. The engine runs the rows from `repository` down at the start of every fresh run and stops on the same words, as `preflight failed:` and one line per problem. With several workspaces a `FAIL` line names the workspace at fault. `--harness-executors` defaults to the workflow's harness executors, or every harness executor with no workflow. Git Bash comes from `paths.bash_exe()`: `OHFLOW_BASH` when set, else the first `bash` on PATH that is not a WSL launcher, else the usual Git install paths. The two WSL launchers are `bash.exe` under `%SystemRoot%` and the app execution alias in `WindowsApps`. A command that runs in WSL by mistake shows an empty current branch, and then every base ref reports that it does not resolve.

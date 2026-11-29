@@ -13,6 +13,15 @@ measured one: `git worktree add` succeeds at a full path of 259 characters
 and fails at 260. A step that runs on another machine is skipped by the
 check.
 
+Git for Windows also refuses to create a directory whose full path reaches
+248 characters, so a deep directory of short-named files fails
+`git worktree add` with `cannot create directory at ...: Filename too long`
+while every file path stays under 260. The check fails for the worktree root
+plus the longest tracked directory at a full path of 248 or more, the
+boundary measured on 29.11.2026 with git 2.47.1: a directory path of 247
+checks out and 248 fails. A workspace past both limits gets the file fault
+alone, because one fix covers both.
+
 The platform is faked: the check reads Windows through the module's own `os`,
 which the tests swap for a namespace, so pathlib and the real git calls keep
 this platform's behaviour on every runner. A worktree root that passes the
@@ -102,10 +111,10 @@ def build(repo_short: Path, repo_long: Path, root_short: Path,
 
 def repo_with_base_path(root: Path, base: str, name: str) -> Path:
     """A repository checked out on `main` and clean, whose branch `base`
-    holds one tracked path `name` characters long beside the checkout's
-    files. The path enters the branch through `git mktree` and
-    `git commit-tree`, so no long path is ever written to or read from
-    disk."""
+    holds one tracked path `name` beside the checkout's files. Each `/` in
+    `name` makes a tracked directory. The path enters the branch through
+    `git mktree` and `git commit-tree`, so no long path is ever written to
+    or read from disk."""
     repo = git_repo(root)
     env = dict(os.environ,
                GIT_CONFIG_GLOBAL=str(repo / ".gitconfig-none"),
@@ -119,9 +128,12 @@ def repo_with_base_path(root: Path, base: str, name: str) -> Path:
 
     blob = git("hash-object", "-w", "--stdin", input="x\n")
     readme = git("rev-parse", "HEAD:README.md")
+    *folders, leaf = name.split("/")
+    entry = f"100644 blob {blob}\t{leaf}\n"
+    for folder in reversed(folders):
+        entry = f"040000 tree {git('mktree', input=entry)}\t{folder}\n"
     tree = git("mktree",
-               input=f"100644 blob {readme}\tREADME.md\n"
-                     f"100644 blob {blob}\t{name}\n")
+               input=f"100644 blob {readme}\tREADME.md\n{entry}")
     commit = git("commit-tree", tree, "-p", "HEAD", "-m",
                  "a long tracked path")
     git("update-ref", f"refs/heads/{base}", commit)
@@ -178,6 +190,50 @@ class WindowsLongWorktreePaths(TempCase):
         self.assertRegex(problems[0],
                          r"gives a full path of 260, past the 259 Windows "
                          r"allows")
+
+    def deep_directory(self, root: Path, size: int) -> str:
+        """A tracked path whose directory, two levels deep, makes a full
+        directory path of `size` under `root`, holding a file `f`."""
+        length = size - 1 - len(str(root))
+        half = length // 2
+        return f"{'d' * half}/{'e' * (length - half - 1)}/f"
+
+    def test_the_directory_boundary_is_a_full_path_of_247(self):
+        root_ok = self.tmp / "wt-ok"
+        root_over = self.tmp / "wt-over"
+        repo_ok = repo_with_base_path(self.tmp / "ok-repo", "ok-base",
+                                      self.deep_directory(root_ok, 247))
+        repo_over = repo_with_base_path(self.tmp / "over-repo", "over-base",
+                                        self.deep_directory(root_over, 248))
+        workflow = build(repo_ok, repo_over, root_ok, root_over,
+                         bases=("ok-base", "over-base"))
+
+        with self.fake_windows():
+            problems = ohpreflight.workflow_problems(workflow, self.resolver)
+
+        self.assertEqual(len(problems), 1, problems)
+        self.assertRegex(
+            problems[0],
+            r"workspace 'long' at .+over-repo: no core\.longpaths, and the "
+            r"worktree root 'long-wt' \(\d+\) plus the longest tracked "
+            r"directory \(\d+\) gives a directory path of 248, past the 247 "
+            r"Windows allows for a directory$")
+
+    def test_a_workspace_past_both_limits_gets_the_file_fault(self):
+        root = self.tmp / "wt"
+        deep = self.deep_directory(root, 250)
+        repo = repo_with_base_path(self.tmp / "both-repo", "both-base",
+                                   deep[:-1] + "f" * 20)
+        workflow = build(self.repo_short, repo, self.tmp / "wt-short", root,
+                         bases=("main", "both-base"))
+
+        with self.fake_windows():
+            problems = ohpreflight.workflow_problems(workflow, self.resolver)
+
+        self.assertEqual(len(problems), 1, problems)
+        self.assertRegex(problems[0],
+                         r"gives a full path of 271, past the 259 Windows "
+                         r"allows$")
 
     def test_the_base_branch_supplies_the_tracked_paths(self):
         repo = repo_with_base_path(self.tmp / "repo", "long-base", "b" * 300)
