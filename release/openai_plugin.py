@@ -19,6 +19,8 @@ from release.package import encoded, safe_name, smoke_installed, verify
 TEMPLATE = "release/openai"
 MANIFEST = ".codex-plugin/plugin.json"
 CLAUDE_MANIFEST = ".claude-plugin/plugin.json"
+CATALOG = ".agents/plugins/marketplace.json"
+POLICY = {"installation": "AVAILABLE", "authentication": "ON_INSTALL"}
 IDENTITY = ("name", "version", "description", "author", "homepage", "repository", "license", "keywords")
 ROOT = "ohflow"
 PORTAL = "https://platform.openai.com/plugins"
@@ -48,7 +50,12 @@ def entries(files, claude_meta, source_sha):
     openai = meta.setdefault("extensions", {}).setdefault("com.openai", {})
     openai["publication"] = {**openai.get("publication", {}),
                              "release_notes": f"ohflow {claude_meta['version']} from {source_sha}"}
-    tree = {MANIFEST: (encoded({**{key: claude_meta[key] for key in IDENTITY if key in claude_meta}, **meta}), 0o644)}
+    face = meta.get("interface", {})
+    listing = {"name": claude_meta["name"], "interface": {"displayName": face.get("displayName", claude_meta["name"])},
+               "plugins": [{"name": claude_meta["name"], "source": {"source": "local", "path": "./"},
+                            "policy": POLICY, "category": face.get("category", "")}]}
+    tree = {MANIFEST: (encoded({**{key: claude_meta[key] for key in IDENTITY if key in claude_meta}, **meta}), 0o644),
+            CATALOG: (encoded(listing), 0o644)}
     for name, data in template.items():
         if PurePosixPath(name).parts[0] != "assets":
             raise ValueError(f"{TEMPLATE}/{name}: only plugin.json and assets/ belong in the OpenAI template")
@@ -121,6 +128,17 @@ def check(tree):
         side = png_side(entry[0]) if entry else None
         if entry is None or side is None or not 48 <= side <= 4096 or len(entry[0]) > 5 * 1024 * 1024:
             problems.append(f"interface.{key} must name a square PNG of 48 to 4096 pixels and up to 5 MiB in the plugin")
+    if CATALOG in tree:
+        try:
+            listing = json.loads(tree[CATALOG][0])
+        except ValueError:
+            listing = {}
+        plugins = listing.get("plugins") if isinstance(listing, dict) else None
+        entry = plugins[0] if isinstance(plugins, list) and len(plugins) == 1 and isinstance(plugins[0], dict) else {}
+        if (listing.get("name") != meta.get("name") or entry.get("name") != meta.get("name")
+                or entry.get("source") != {"source": "local", "path": "./"}
+                or entry.get("policy") != POLICY or not entry.get("category")):
+            problems.append(f"{CATALOG} must list only this plugin, from ./, with its install policy and category")
     for name in tree:
         if PurePosixPath(name).parts[0] in NOT_SUBMITTED:
             problems.append(f"{name}: a public submission takes no hooks, app or MCP configuration, or root plugin.json")
@@ -226,25 +244,29 @@ def smoke(bundle):
     manifest, plugin, tree = plugin_zip(bundle)
     with tempfile.TemporaryDirectory(prefix="ohflow-codex-") as scratch:
         root = Path(scratch)
-        source = root / "marketplace" / "plugins" / ROOT
+        own = CATALOG in tree
+        source = root / "marketplace" if own else root / "marketplace" / "plugins" / ROOT
         for name, (data, mode) in tree.items():
             target = source / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             target.chmod(mode)
-        listing = {"name": MARKETPLACE, "interface": {"displayName": "ohflow release smoke"},
-                   "plugins": [{"name": ROOT, "source": {"source": "local", "path": f"./plugins/{ROOT}"},
-                                "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
-                                "category": "Developer Tools"}]}
-        catalog = root / "marketplace" / ".agents" / "plugins" / "marketplace.json"
-        catalog.parent.mkdir(parents=True)
-        catalog.write_bytes(encoded(listing))
+        if own:
+            market = json.loads(tree[CATALOG][0])["name"]
+        else:
+            market = MARKETPLACE
+            listing = {"name": market, "interface": {"displayName": "ohflow release smoke"},
+                       "plugins": [{"name": ROOT, "source": {"source": "local", "path": f"./plugins/{ROOT}"},
+                                    "policy": POLICY, "category": "Developer Tools"}]}
+            catalog = root / "marketplace" / CATALOG
+            catalog.parent.mkdir(parents=True)
+            catalog.write_bytes(encoded(listing))
         home, work = root / "codex-home", root / "work"
         home.mkdir()
         work.mkdir()
         env = dict(os.environ, CODEX_HOME=str(home))
         command("plugin", "marketplace", "add", str(root / "marketplace"), env=env)
-        added = json.loads(command("plugin", "add", f"{ROOT}@{MARKETPLACE}", "--json", env=env).stdout)
+        added = json.loads(command("plugin", "add", f"{ROOT}@{market}", "--json", env=env).stdout)
         if added.get("version") != manifest["version"]:
             raise ValueError(f"Codex installed version {added.get('version')}, not {manifest['version']}")
         installed = Path(added["installedPath"])
@@ -252,7 +274,7 @@ def smoke(bundle):
         if f"{ROOT}:{ROOT}" not in prompt:
             raise ValueError("Codex installed the plugin but its prompt lists no ohflow:ohflow skill")
         smoke_installed(installed / "skills" / ROOT, work)
-    return manifest, plugin
+    return manifest, plugin, market
 
 
 def record(bundle, records, promotion, repository):
@@ -285,8 +307,8 @@ def main():
             manifest, plugin, tree = plugin_zip(args.bundle)
             print(f"OPENAI PLUGIN OK: {plugin['file']} {manifest['version']} {len(tree)} files sha256 {plugin['sha256']}")
         elif args.command == "smoke":
-            manifest, plugin = smoke(args.bundle)
-            print(f"OPENAI PLUGIN SMOKE OK: Codex installed {plugin['file']} and ran ohflow:ohflow")
+            manifest, plugin, market = smoke(args.bundle)
+            print(f"OPENAI PLUGIN SMOKE OK: Codex installed {plugin['file']} from marketplace {market} and ran ohflow:ohflow")
         else:
             result = record(args.bundle, args.records, args.promotion, args.repository)
             print("OPENAI PLUGIN RECORD: " + (result["attempts"][-1]["note"] if result else "no promoted plugin ZIP to record"))

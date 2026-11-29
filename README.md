@@ -163,6 +163,17 @@ nothing, because the CLI reads the part after `@` as a skill name.
 You can also clone the `release` branch where your harness loads skills, for example
 `git clone -b release https://github.com/esinecan/ohflow ~/.claude/skills/ohflow` for Claude Code.
 
+In Codex, ohflow also installs as a plugin. The release automation writes the plugin of each
+release to the `claude-plugin` branch, and that branch is a Codex plugin marketplace:
+
+```bash
+codex plugin marketplace add esinecan/ohflow --ref claude-plugin
+codex plugin add ohflow@ohflow
+```
+
+The skill loads in your next Codex session. Later, `codex plugin marketplace upgrade ohflow` moves
+the install to the newest release.
+
 With ohflow installed, give your agent the goal, the limits and the specs, and ask it to deliver
 them with ohflow. The agent writes the bundle, shows you what `construct` prints, and runs and
 watches the campaign.
