@@ -144,8 +144,7 @@ and read 30 k.
 ### Claude Code
 
 ```bash
-claude plugin marketplace add esinecan/ohflow@claude-plugin
-claude plugin install ohflow@ohflow
+claude plugin install ohflow --marketplace esinecan/ohflow@claude-plugin
 ```
 
 ### Codex
