@@ -291,6 +291,12 @@ def smoke_directory(directory, bundle):
             raise ValueError(f"The installer put ohflow in {installed}, not {expected}")
         if not run_installer(program, home, (root / "absent.zip").as_uri()).samefile(installed):
             raise ValueError("A second installer run must reuse the install")
+        if os.name != "nt":
+            with zipfile.ZipFile(bundle / manifest["package"]["file"]) as archive:
+                lost = [info.filename for info in archive.infolist() if (info.external_attr >> 16) & 0o111
+                        and not os.access(installed.parent / info.filename, os.X_OK)]
+            if lost:
+                raise ValueError("The installer lost the executable mode of " + ", ".join(lost))
         work = root / "work"
         work.mkdir()
         smoke_installed(installed, work)
