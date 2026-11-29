@@ -18,6 +18,7 @@ from release.package import encoded, smoke_installed, verify
 BRANCH = "claude-plugin"
 SKILL = "skills/ohflow"
 TEMPLATE = "release/claude"
+CATALOG = ".claude-plugin/marketplace.json"
 LEFT_OUT = ("tests", ".github", "release")
 IMAGES = {".png": (b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82"), ".jpg": (b"\xff\xd8", b"\xff\xd9"),
           ".jpeg": (b"\xff\xd8", b"\xff\xd9"), ".gif": (b"GIF8", b";"), ".webp": (b"RIFF", b"")}
@@ -48,6 +49,12 @@ def metadata(template, version):
     return {**data, "version": version}
 
 
+def catalog(meta):
+    return {"name": meta["name"], "description": meta.get("description", ""),
+            "owner": {"name": meta["author"]["name"]},
+            "plugins": [{"name": meta["name"], "source": "./", "description": meta.get("description", "")}]}
+
+
 def skill_files(files):
     return {f"{SKILL}/{name}": entry for name, entry in files.items() if PurePosixPath(name).parts[0] not in LEFT_OUT}
 
@@ -66,12 +73,14 @@ def tree_for(version, files):
         raise ValueError(f"{TEMPLATE}/ must hold exactly plugin.json and README.md")
     meta = metadata(template["plugin.json"], version)
     source = json.loads(files["RELEASE.json"][0])["source_sha"]
-    codex = (openai_plugin.entries(files, meta, source)
-             if f"{openai_plugin.TEMPLATE}/plugin.json" in files else {})
+    extra = {}
+    if f"{openai_plugin.TEMPLATE}/plugin.json" in files:
+        extra = openai_plugin.entries(files, meta, source)
+        extra[CATALOG] = (encoded(catalog(meta)), 0o644)
     tree = {".claude-plugin/plugin.json": (encoded(meta), 0o644),
             "README.md": (template["README.md"], 0o644),
             "LICENSE": (files["LICENSE"][0], 0o644),
-            **codex, **skill_files(files)}
+            **extra, **skill_files(files)}
     return checked(tree)
 
 
@@ -109,6 +118,18 @@ def check(tree):
     if not isinstance(meta.get("name"), str) or not NAME.fullmatch(meta["name"]):
         problems.append("plugin.json name must be lowercase letters, digits and hyphens, up to 64")
     problems += [f"plugin.json lacks {key}" for key in ("description", "author", "version") if not meta.get(key)]
+    if CATALOG in tree:
+        try:
+            listing = json.loads(tree[CATALOG][0])
+        except ValueError:
+            listing = {}
+        listing = listing if isinstance(listing, dict) else {}
+        plugins = listing.get("plugins")
+        entry = plugins[0] if isinstance(plugins, list) and len(plugins) == 1 and isinstance(plugins[0], dict) else {}
+        if (listing.get("name") != meta.get("name") or not isinstance(listing.get("owner"), dict)
+                or not listing["owner"].get("name") or entry.get("name") != meta.get("name")
+                or entry.get("source") != "./"):
+            problems.append(f"{CATALOG} must list only this plugin, from ./, with an owner")
     readme = tree.get("README.md")
     if not readme or words(readme[0].decode("utf-8", "replace")) < 40:
         problems.append("README.md needs 40 words outside code blocks")

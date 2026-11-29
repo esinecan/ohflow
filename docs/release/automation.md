@@ -265,6 +265,8 @@ reads the tree from `claude-plugin`, and OpenAI takes the same tree as that ZIP:
 | `.claude-plugin/plugin.json` | `release/claude/plugin.json` with `version` set to the release version |
 | `.codex-plugin/plugin.json` | `release/openai/plugin.json` with the name, version, description, author, links, license and keywords of `.claude-plugin/plugin.json`, and release notes that name the version and source SHA |
 | `assets/logo.png` | `release/openai/assets/logo.png`, the listing icon |
+| `.claude-plugin/marketplace.json` | a Claude Code marketplace named `ohflow` that lists this plugin from `./` |
+| `.agents/plugins/marketplace.json` | a Codex marketplace named `ohflow` that lists this plugin from `./` |
 | `README.md` | `release/claude/README.md`, which names what ohflow runs, sends and fetches |
 | `LICENSE` | the repository license |
 | `skills/ohflow/` | every bundle file except `tests/`, `.github/` and `release/`, with `RELEASE.json` |
@@ -349,9 +351,12 @@ one top-level folder with no file beside it; at most 5,000 entries, 100 MB, 512 
 20 path segments; entries that stay distinct after case and Unicode folding; the Codex manifest's
 required fields and text limits; HTTPS listing links; at most three starter prompts; a square PNG
 icon of 48 to 4096 pixels; a skill description of at most 1,024 characters; no hooks, app or MCP
-configuration; and an identity equal to `.claude-plugin/plugin.json`. `release.openai_plugin smoke`
-installs the ZIP from a local marketplace into a temporary `CODEX_HOME` with the Codex CLI, checks
-that Codex lists the skill `ohflow:ohflow`, and runs the install check from the installed copy:
+configuration; an identity equal to `.claude-plugin/plugin.json`; and, when the tree has one, a
+marketplace file that lists only this plugin. `release.openai_plugin smoke` unpacks the ZIP, adds it
+to a temporary `CODEX_HOME` as a marketplace through its own `.agents/plugins/marketplace.json`,
+installs the plugin with the Codex CLI, checks that Codex lists the skill `ohflow:ohflow`, and runs
+the install check from the installed copy. A ZIP from before the marketplace file gets a marketplace
+around it instead:
 
 ```bash
 python -m release.openai_plugin check --bundle bundle
@@ -382,6 +387,16 @@ OpenAI asks the submitting organization to contact its OpenAI representative. Th
 the uploaded manifest, so a download of the published package can match the release only file by
 file under `skills/ohflow/`.
 
+`claude-plugin` is also a plugin marketplace for Claude Code and for Codex, so their users install
+each release from GitHub without a directory and its review. `.claude-plugin/marketplace.json` and
+`.agents/plugins/marketplace.json` both name the marketplace `ohflow` and list this plugin from
+`./`. The generator writes them on every promotion, and the Codex smoke installs the plugin
+through the Codex file. The upload ZIP carries both files. OpenAI's documentation names no rule
+for them, and its upload has not run yet. Anthropic's scan sees them as JSON, a type that it
+allows. With `.claude-plugin/marketplace.json` present, `claude plugin validate` on the folder
+checks the marketplace, so the package smoke validates `.claude-plugin/plugin.json` by its path as
+well.
+
 ## Local rehearsal
 
 Run `python tests/run_tests.py -k release_foundation`. Its isolated git history contains a small
@@ -393,7 +408,9 @@ They also generate the plugin, compare its tree hash with `git write-tree`, brea
 limit and each OpenAI upload rule, run the skill from the plugin, and write, retry, advance and
 refuse `claude-plugin` commits through the fixture. They pack the plugin ZIP, refuse a candidate
 whose files differ from its manifest's list, refuse a plugin ZIP whose skill files differ from the
-portable ZIP, and retry a release from before the plugin ZIP with its two assets.
+portable ZIP, and retry a release from before the plugin ZIP with its two assets. They check that
+the Claude Code and Codex marketplace files list only this plugin, and that a tree without them
+still passes.
 
 These checks cover the publisher's decisions. The production acceptance check follows merge:
 observe the actual Actions run, immutable release and protected branch, install its downloaded
