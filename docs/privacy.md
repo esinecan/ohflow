@@ -29,11 +29,19 @@ Data leaves your computer only through services that you choose and set up:
   Worker that you deploy. The client reads the Worker's token from `PI_CLOUD_TOKEN` in your
   environment and sends it only to your Worker's URL. The Worker's containers pull images from
   ghcr.io and clone repositories from GitHub.
+- Setting up the Worker stores your keys on it. On Windows, `worker/scripts/set-secrets.ps1` reads
+  `ZAI_API_KEY`, `PI_CLOUD_GITHUB_TOKEN` and, when you have set them, `DEEPSEEK_API_KEY` and
+  `BRAVE_API_KEY` from your User environment, and stores them as secrets of your Worker on your
+  Cloudflare account. `worker/scripts/snapshot.mjs` sends the token that `gh auth token` prints to
+  your Worker for the snapshot build, and its `verify` step checks that the box kept no trace of it.
+  `worker/scripts/codex-login.mjs` signs in to ChatGPT for the Worker and sends that login to your
+  Worker.
 - The `cloud-spend` command reads `CLOUDFLARE_API_TOKEN` from your environment and asks
   api.cloudflare.com for your account's container usage.
 
-ohflow sends each token that it reads from your environment only to the service that the token
-belongs to. It asks for no password, payment data or other credential.
+ohflow sends a token that it reads either to the service that the token belongs to or to the
+Worker on your own Cloudflare account. It sends none to its author or to anyone else, and it asks
+for no password or payment data.
 
 ## Your control
 
