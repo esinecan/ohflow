@@ -198,7 +198,7 @@ Read this top part whole: it ends at the core table. Every other term is one lin
 
 **preflight** — the checks a fresh run makes before any step starts; a failure stops the run with `preflight failed:`. `ohflow preflight` runs them alone, plus the Git Bash check, for the executors `--harness-executors` names, with one `FAIL <check>: <observed>; <fix>` line per failure: [ohflow](references/ohflow.md#verbs-and-their-verdict-lines). (`ohflow validate` checks only the workflow definition.)
 
-**worktree path length** — the preflight check that, on Windows, a local worktree's root plus the longest path tracked at its base stays under 260 characters, unless the repository sets `core.longpaths`. (Only a local worktree is checked; a remote workspace lives on another box.)
+**worktree path length** — the preflight check that, on Windows, a local worktree's root plus the longest path tracked at its base stays under 260 characters, and the root plus the longest directory tracked there stays under 248, unless the repository sets `core.longpaths`. (Only a local worktree is checked; a remote workspace lives on another box.)
 
 **run clone** — a clone of the checkout's hosted `origin`, with `core.longpaths=true`, that a run uses while another session works in the checkout: [operate-a-run](references/operate-a-run.md#run-beside-another-session-in-a-dedicated-clone). (A clone is a repository of its own; a worktree shares one.)
 
