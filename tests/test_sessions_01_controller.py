@@ -63,6 +63,14 @@ class SessionControllerTest(TempCase):
         code, idle = session("wait", "--timeout", "1")
         self.assertEqual(code, sessions.EXIT_IDLE, idle)
 
+    def test_status_of_every_session_counts_a_finished_turn_that_is_not_delivered(self):
+        self.open("ada", "hello")
+        deadline = time.time() + 30
+        while sessions.status(self.root, "ada")["state"] != "idle" and time.time() < deadline:
+            time.sleep(0.1)
+        row = sessions.status(self.root)["sessions"][0]
+        self.assertEqual((row["name"], row["state"], row["undelivered"]), ("ada", "idle", 1))
+
     def test_messages_to_a_busy_session_wait_for_the_running_turn_in_order(self):
         self.open("ada", "sleep 1.5")
         self.assertEqual(sessions.send(self.root, "ada", "after1")["state"], "queued")
