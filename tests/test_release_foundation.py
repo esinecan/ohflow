@@ -526,6 +526,57 @@ class ReleaseFoundation(unittest.TestCase):
         observed["source_sha"] = self.old
         self.assertEqual(channels.alignment({"desired": expected, "observed": observed}), "drift")
 
+    def git_install(self):
+        installed = package.install(self.bundle, self.directory / "git-install")
+        (installed / "RELEASE.json").unlink()
+        return installed
+
+    def observe_tree(self, installed, records=None):
+        records = records or self.directory / "tree-status"
+        channels.initialize(self.bundle, records)
+        files = channels.tree_files(installed, self.manifest["source_files"])
+        observed = {"version": self.manifest["version"], "source_sha": self.manifest["source_sha"],
+                    "ref": "release", "package_sha256": None, "files_sha256": channels.files_digest(files)}
+        return channels.observe(self.bundle, records, "skills-sh", "pending_indexing",
+                                "https://example.invalid/listing", "Git install", observed)
+
+    def test_git_channel_is_verified_by_source_sha_and_installed_files(self):
+        installed = self.git_install()
+        (installed / "scripts" / "__pycache__").mkdir(parents=True, exist_ok=True)
+        (installed / "scripts" / "__pycache__" / "cli.cpython-312.pyc").write_bytes(b"cache")
+        (installed / "examples" / ".git").mkdir()
+        (installed / "examples" / ".git" / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+        record = self.observe_tree(installed)
+        self.assertEqual((record["alignment"], record["observed"]["package_sha256"]), ("verified", None))
+
+    def test_git_channel_accepts_checked_out_crlf_line_endings(self):
+        installed = self.git_install()
+        readme = installed / "README.md"
+        readme.write_bytes(readme.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(self.observe_tree(installed)["alignment"], "verified")
+
+    def test_git_channel_drifts_on_changed_missing_or_extra_files(self):
+        installed = self.git_install()
+        readme = installed / "README.md"
+        released = readme.read_bytes()
+        readme.write_bytes(released + b"local edit\n")
+        self.assertEqual(self.observe_tree(installed, self.directory / "changed")["alignment"], "drift")
+        readme.write_bytes(released)
+        self.assertEqual(self.observe_tree(installed, self.directory / "restored")["alignment"], "verified")
+        (installed / "extra.md").write_bytes(b"not released\n")
+        self.assertEqual(self.observe_tree(installed, self.directory / "extra")["alignment"], "drift")
+        (installed / "extra.md").unlink()
+        (installed / "SKILL.md").unlink()
+        self.assertEqual(self.observe_tree(installed, self.directory / "missing")["alignment"], "drift")
+
+    def test_git_channel_without_tree_evidence_stays_unknown(self):
+        expected = channels.desired(self.bundle)
+        observed = {"version": expected["version"], "source_sha": expected["source_sha"],
+                    "ref": "release", "package_sha256": None}
+        self.assertEqual(channels.alignment({"desired": expected, "observed": observed}), "unknown")
+        observed["files_sha256"] = "0" * 64
+        self.assertEqual(channels.alignment({"desired": expected, "observed": observed}), "unknown")
+
     def plugin_tree(self, bundle=None):
         return claude_plugin.generate(bundle or self.bundle)[1]
 
@@ -705,6 +756,10 @@ class ReleaseFoundation(unittest.TestCase):
                          f"ohflow {self.manifest['version']} from {self.new}")
         self.assertEqual(openai_plugin.png_side(tree["assets/logo.png"][0]), 512)
         self.assertEqual(openai_plugin.check(tree), [])
+        listing = json.loads(tree[openai_plugin.CATALOG][0])
+        self.assertEqual(listing["name"], "ohflow")
+        self.assertEqual(listing["plugins"], [{"name": "ohflow", "source": {"source": "local", "path": "./"},
+                                               "policy": openai_plugin.POLICY, "category": "Developer Tools"}])
         with self.assertRaisesRegex(ValueError, "must leave name"):
             openai_plugin.entries({"release/openai/plugin.json": (b'{"name": "other"}', 0o644)}, claude, self.new)
 
@@ -750,6 +805,44 @@ class ReleaseFoundation(unittest.TestCase):
                 self.assertTrue(any(words in problem for problem in problems), problems)
         skilless = {name: entry for name, entry in base.items() if not name.startswith("skills/")}
         self.assertIn("the plugin holds no skills/<name>/SKILL.md", openai_plugin.check(skilless))
+
+    def test_codex_marketplace_lists_only_this_plugin_and_stays_optional(self):
+        base = self.plugin_tree()
+        listing = json.loads(base[openai_plugin.CATALOG][0])
+        changes = {
+            "another plugin": {**listing, "plugins": listing["plugins"] * 2},
+            "another source": {**listing, "plugins": [{**listing["plugins"][0], "source": {"source": "local", "path": "./x"}}]},
+            "another name": {**listing, "name": "other"},
+            "no category": {**listing, "plugins": [{**listing["plugins"][0], "category": ""}]},
+        }
+        for label, change in changes.items():
+            with self.subTest(case=label):
+                problems = openai_plugin.check({**base, openai_plugin.CATALOG: (package.encoded(change), 0o644)})
+                self.assertTrue(any("must list only this plugin" in p for p in problems), problems)
+        older = {name: entry for name, entry in base.items() if name != openai_plugin.CATALOG}
+        self.assertEqual(openai_plugin.check(older), [])
+        self.assertEqual(claude_plugin.check(base), [])
+
+    def test_claude_marketplace_lists_only_this_plugin_and_stays_optional(self):
+        base = self.plugin_tree()
+        listing = json.loads(base[claude_plugin.CATALOG][0])
+        self.assertEqual((listing["name"], listing["owner"]["name"]), ("ohflow", "ohflow"))
+        self.assertEqual([(p["name"], p["source"]) for p in listing["plugins"]], [("ohflow", "./")])
+        changes = {
+            "another plugin": {**listing, "plugins": listing["plugins"] * 2},
+            "another source": {**listing, "plugins": [{**listing["plugins"][0], "source": "./x"}]},
+            "no owner": {k: v for k, v in listing.items() if k != "owner"},
+            "a list": [listing],
+        }
+        for label, change in changes.items():
+            with self.subTest(case=label):
+                problems = claude_plugin.check({**base, claude_plugin.CATALOG: (package.encoded(change), 0o644)})
+                self.assertTrue(any("must list only this plugin" in p for p in problems), problems)
+        older = {name: entry for name, entry in base.items() if name != claude_plugin.CATALOG}
+        self.assertEqual(claude_plugin.check(older), [])
+        files = {name: entry for name, entry in claude_plugin.bundle_files(self.bundle)[1].items()
+                 if not name.startswith(openai_plugin.TEMPLATE + "/")}
+        self.assertNotIn(claude_plugin.CATALOG, claude_plugin.tree_for(self.manifest["version"], files))
 
     def test_openai_archive_rules(self):
         def packed(names):
