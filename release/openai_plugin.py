@@ -133,7 +133,8 @@ def check(tree):
             listing = json.loads(tree[CATALOG][0])
         except ValueError:
             listing = {}
-        plugins = listing.get("plugins") if isinstance(listing, dict) else None
+        listing = listing if isinstance(listing, dict) else {}
+        plugins = listing.get("plugins")
         entry = plugins[0] if isinstance(plugins, list) and len(plugins) == 1 and isinstance(plugins[0], dict) else {}
         if (listing.get("name") != meta.get("name") or entry.get("name") != meta.get("name")
                 or entry.get("source") != {"source": "local", "path": "./"}

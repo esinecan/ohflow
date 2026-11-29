@@ -772,6 +772,27 @@ class ReleaseFoundation(unittest.TestCase):
         self.assertEqual(openai_plugin.check(older), [])
         self.assertEqual(claude_plugin.check(base), [])
 
+    def test_claude_marketplace_lists_only_this_plugin_and_stays_optional(self):
+        base = self.plugin_tree()
+        listing = json.loads(base[claude_plugin.CATALOG][0])
+        self.assertEqual((listing["name"], listing["owner"]["name"]), ("ohflow", "ohflow"))
+        self.assertEqual([(p["name"], p["source"]) for p in listing["plugins"]], [("ohflow", "./")])
+        changes = {
+            "another plugin": {**listing, "plugins": listing["plugins"] * 2},
+            "another source": {**listing, "plugins": [{**listing["plugins"][0], "source": "./x"}]},
+            "no owner": {k: v for k, v in listing.items() if k != "owner"},
+            "a list": [listing],
+        }
+        for label, change in changes.items():
+            with self.subTest(case=label):
+                problems = claude_plugin.check({**base, claude_plugin.CATALOG: (package.encoded(change), 0o644)})
+                self.assertTrue(any("must list only this plugin" in p for p in problems), problems)
+        older = {name: entry for name, entry in base.items() if name != claude_plugin.CATALOG}
+        self.assertEqual(claude_plugin.check(older), [])
+        files = {name: entry for name, entry in claude_plugin.bundle_files(self.bundle)[1].items()
+                 if not name.startswith(openai_plugin.TEMPLATE + "/")}
+        self.assertNotIn(claude_plugin.CATALOG, claude_plugin.tree_for(self.manifest["version"], files))
+
     def test_openai_archive_rules(self):
         def packed(names):
             return self.candidate_of({name: b"x" for name in names})
