@@ -110,14 +110,34 @@ def build(root: Path, source: str, out: Path):
             info.external_attr = (0o100000 | modes.get(name, 0o644)) << 16
             archive.writestr(info, encoded(identity) if name == "RELEASE.json" else files[name])
     package = payload.getvalue()
+    from release import claude_plugin, openai_plugin
+    entries = {name: (files[name], modes[name]) for name in files}
+    entries["RELEASE.json"] = (encoded(identity), 0o644)
+    plugin = openai_plugin.archive(claude_plugin.tree_for(identity["version"], entries))
     filename = f"ohflow-{identity['version']}.zip"
     manifest = {**identity, "tag": f"ohflow-v{identity['version']}",
                 "package": {"file": filename, "sha256": digest(package), "size": len(package)},
+                "plugin": {"file": plugin_name(identity["version"]), "sha256": digest(plugin), "size": len(plugin)},
                 "source_files": {name: digest(data) for name, data in sorted(files.items())}}
     out.mkdir(parents=True, exist_ok=True)
     (out / filename).write_bytes(package)
+    (out / manifest["plugin"]["file"]).write_bytes(plugin)
     (out / "manifest.json").write_bytes(encoded(manifest))
     return manifest
+
+
+def plugin_name(version):
+    return f"ohflow-plugin-{version}.zip"
+
+
+def assets(manifest):
+    try:
+        names = ["manifest.json", manifest["package"]["file"]]
+        if "plugin" in manifest:
+            names.append(manifest["plugin"]["file"])
+    except (KeyError, TypeError) as error:
+        raise ValueError("manifest names no package or plugin file") from error
+    return names
 
 
 def verify(bundle: Path, expected_sha: str | None = None):
@@ -135,6 +155,13 @@ def verify(bundle: Path, expected_sha: str | None = None):
     data = (bundle / package["file"]).read_bytes()
     if digest(data) != package["sha256"] or len(data) != package["size"]:
         raise ValueError("package checksum/size differs from manifest")
+    plugin = manifest.get("plugin")
+    if plugin is not None:
+        if plugin.get("file") != plugin_name(version):
+            raise ValueError("unexpected plugin name")
+        packed = (bundle / plugin["file"]).read_bytes()
+        if digest(packed) != plugin.get("sha256") or len(packed) != plugin.get("size"):
+            raise ValueError("plugin checksum/size differs from manifest")
     files = {}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         names = archive.namelist()

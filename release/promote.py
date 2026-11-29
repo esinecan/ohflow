@@ -14,7 +14,7 @@ import urllib.request
 import zipfile
 
 from release import claude_plugin
-from release.package import encoded, verify
+from release.package import assets, encoded, verify
 
 
 class Redirect(urllib.request.HTTPRedirectHandler):
@@ -178,8 +178,15 @@ def download_candidate(api, run, destination):
     raw = api.request(f"/actions/artifacts/{artifact['id']}/zip", binary=True)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         names = archive.namelist()
-        if len(names) != 2 or "manifest.json" not in names or not all(re.fullmatch(r"manifest\.json|ohflow-0\.0\.[1-9][0-9]*\.zip", n) for n in names):
-            raise ValueError("Candidate artifact must contain exactly the manifest and portable package")
+        if "manifest.json" not in names:
+            raise ValueError("Candidate artifact must contain exactly the manifest and the assets it lists")
+        try:
+            listed = assets(json.loads(archive.read("manifest.json")))
+        except ValueError as error:
+            raise ValueError("Candidate artifact must contain exactly the manifest and the assets it lists") from error
+        if (len(names) != len(set(names)) or sorted(names) != sorted(listed)
+                or not all(re.fullmatch(r"manifest\.json|ohflow-(plugin-)?0\.0\.[1-9][0-9]*\.zip", n) for n in names)):
+            raise ValueError("Candidate artifact must contain exactly the manifest and the assets it lists")
         for name in names:
             (destination / name).write_bytes(archive.read(name))
     return verify(destination, run["head_sha"])
@@ -221,10 +228,10 @@ def publish_assets(api, manifest, bundle):
         release = api.request("/releases", "POST", {"tag_name": tag, "target_commitish": sha,
                               "name": tag, "draft": True,
                               "body": f"Validated source: `{sha}`.\n\nPackage SHA-256: `{manifest['package']['sha256']}`.\n\nSee manifest.json for every source file checksum."})
-    assets = api.pages(f"/releases/{release['id']}/assets")
-    for name in ("manifest.json", manifest["package"]["file"]):
+    present = api.pages(f"/releases/{release['id']}/assets")
+    for name in assets(manifest):
         expected = (bundle / name).read_bytes()
-        asset = next((a for a in assets if a["name"] == name), None)
+        asset = next((a for a in present if a["name"] == name), None)
         if asset:
             actual = api.request(f"/releases/assets/{asset['id']}", binary=True)
             if actual != expected:

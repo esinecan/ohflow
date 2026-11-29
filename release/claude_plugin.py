@@ -1,4 +1,4 @@
-"""Generate the Claude plugin for Anthropic's directory from one verified bundle, and keep it on its branch."""
+"""Generate the plugin for Anthropic's and OpenAI's directories from one verified bundle, and keep it on its branch."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from release import channels
+from release import channels, openai_plugin
 from release.package import encoded, smoke_installed, verify
 
 BRANCH = "claude-plugin"
@@ -48,22 +48,42 @@ def metadata(template, version):
     return {**data, "version": version}
 
 
-def generate(bundle):
-    manifest, files = bundle_files(bundle)
+def skill_files(files):
+    return {f"{SKILL}/{name}": entry for name, entry in files.items() if PurePosixPath(name).parts[0] not in LEFT_OUT}
+
+
+def checked(tree):
+    problems = check(tree) + (openai_plugin.check(tree) if openai_plugin.MANIFEST in tree else [])
+    if problems:
+        raise ValueError("The plugin breaks directory rules: " + "; ".join(problems))
+    return dict(sorted(tree.items()))
+
+
+def tree_for(version, files):
     template = {name[len(TEMPLATE) + 1:]: data for name, (data, _) in files.items()
                 if name.startswith(TEMPLATE + "/")}
     if set(template) != {"plugin.json", "README.md"}:
         raise ValueError(f"{TEMPLATE}/ must hold exactly plugin.json and README.md")
-    tree = {".claude-plugin/plugin.json": (encoded(metadata(template["plugin.json"], manifest["version"])), 0o644),
+    meta = metadata(template["plugin.json"], version)
+    source = json.loads(files["RELEASE.json"][0])["source_sha"]
+    codex = (openai_plugin.entries(files, meta, source)
+             if f"{openai_plugin.TEMPLATE}/plugin.json" in files else {})
+    tree = {".claude-plugin/plugin.json": (encoded(meta), 0o644),
             "README.md": (template["README.md"], 0o644),
-            "LICENSE": (files["LICENSE"][0], 0o644)}
-    for name, entry in files.items():
-        if PurePosixPath(name).parts[0] not in LEFT_OUT:
-            tree[f"{SKILL}/{name}"] = entry
-    problems = check(tree)
-    if problems:
-        raise ValueError("The Claude plugin breaks directory rules: " + "; ".join(problems))
-    return manifest, dict(sorted(tree.items()))
+            "LICENSE": (files["LICENSE"][0], 0o644),
+            **codex, **skill_files(files)}
+    return checked(tree)
+
+
+def generate(bundle):
+    manifest, files = bundle_files(bundle)
+    plugin = manifest.get("plugin")
+    if not plugin:
+        return manifest, tree_for(manifest["version"], files)
+    tree = openai_plugin.read((bundle / plugin["file"]).read_bytes())
+    if {name: entry for name, entry in tree.items() if name.startswith(SKILL + "/")} != skill_files(files):
+        raise ValueError(f"{plugin['file']} holds other skill files than {manifest['package']['file']}")
+    return manifest, checked(tree)
 
 
 def words(markdown):

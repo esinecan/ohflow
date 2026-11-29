@@ -70,6 +70,12 @@ jobs:
         run: >-
           python -m release.claude_plugin record --bundle release-result
           --records release-result/channels --promotion release-result/promotion.json
+      - name: Record the plugin ZIP in the OpenAI channel record
+        if: success()
+        run: >-
+          python -m release.openai_plugin record --bundle release-result
+          --records release-result/channels --promotion release-result/promotion.json
+          --repository "$GITHUB_REPOSITORY"
       - name: Preserve promotion and channel evidence, including partial failure
         if: always()
         uses: actions/upload-artifact@v4
