@@ -161,7 +161,8 @@ codex plugin add ohflow@ohflow
 ```
 
 Both installs were tested with Claude Code 2.1.296 and Codex CLI 0.160.0, on Windows 11 and on
-Ubuntu 24.04. Older Codex builds have no `plugin marketplace` command.
+Ubuntu 24.04. Older Codex builds have no `plugin marketplace` command. Later,
+`codex plugin marketplace upgrade ohflow` moves a Codex install to the newest release.
 
 **Any agent that reads Agent Skills**, with the [skills CLI](https://skills.sh) and Node 22.20 or
 later:
