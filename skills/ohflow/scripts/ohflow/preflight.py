@@ -32,6 +32,7 @@ __all__ = ["Check", "Result", "run_checks", "render", "bash_check",
            "workflow_problems"]
 
 WINDOWS_PATH_LIMIT = 260
+WINDOWS_DIRECTORY_LIMIT = 248
 
 #: What to do when a harness executor's own preflight finds a fault.
 HARNESS_EXECUTOR_FIX = {
@@ -261,6 +262,7 @@ def workflow_checks(workflow, resolver: Callable) -> list[Check]:
             tracked_at: dict[str, list[str]] = {}
             index: list[str] | None = None
             measured = []
+            folders = []
             for spec in mine:
                 if spec.base not in tracked_at:
                     at = _tracked_at_base(repo, spec.base)
@@ -272,6 +274,11 @@ def workflow_checks(workflow, resolver: Callable) -> list[Check]:
                 longest = max((len(p) for p in tracked_at[spec.base]), default=0)
                 measured.append((len(str(spec.path)) + 1 + longest, spec,
                                  longest))
+                deepest = max((p.rfind("/") for p in tracked_at[spec.base]),
+                              default=-1)
+                if deepest > 0:
+                    folders.append((len(str(spec.path)) + 1 + deepest, spec,
+                                    deepest))
             full, root, longest = max(measured, key=lambda m: m[0])
             if full >= WINDOWS_PATH_LIMIT:
                 out.append(f"workspace {space.name!r} at {win(repo)}: no "
@@ -280,6 +287,18 @@ def workflow_checks(workflow, resolver: Callable) -> list[Check]:
                            f"longest tracked path ({longest}) gives a full "
                            f"path of {full}, past the "
                            f"{WINDOWS_PATH_LIMIT - 1} Windows allows")
+                continue
+            if not folders:
+                continue
+            full, root, deepest = max(folders, key=lambda m: m[0])
+            if full >= WINDOWS_DIRECTORY_LIMIT:
+                out.append(f"workspace {space.name!r} at {win(repo)}: no "
+                           f"core.longpaths, and the worktree root "
+                           f"{root.name!r} ({len(str(root.path))}) plus the "
+                           f"longest tracked directory ({deepest}) gives a "
+                           f"directory path of {full}, past the "
+                           f"{WINDOWS_DIRECTORY_LIMIT - 1} Windows allows for "
+                           f"a directory")
         return out
 
     bases = " or ".join(dict.fromkeys(s.base_branch for s in spaces)) or "the base"
