@@ -72,7 +72,7 @@ This takes about ten minutes. The agents work for about five of them: the campai
 Clone ohflow and check that your harness works:
 
 ```bash
-git clone https://github.com/esinecan/ohflow
+git clone -b release https://github.com/esinecan/ohflow
 cd ohflow/scripts
 export PYTHONPATH=.
 python3 -m ohflow.cli preflight --harness-executors claude
@@ -141,48 +141,24 @@ and read 30 k.
 
 ## Install
 
-ohflow is an Agent Skill, and [SKILL.md](SKILL.md) is its entry point for your agent. Every install
-below takes a validated release: the `release` and `claude-plugin` branches move only to a commit
-from `main` that passed the test suite and the package checks, as
-[validated releases](docs/release/automation.md) explains.
-
-**Claude Code**, as a plugin from the `claude-plugin` branch:
+### Claude Code
 
 ```bash
 claude plugin marketplace add esinecan/ohflow@claude-plugin
 claude plugin install ohflow@ohflow
 ```
 
-**Codex**, as a plugin from the same branch:
+### Codex
 
 ```bash
 codex plugin marketplace add esinecan/ohflow --ref claude-plugin
 codex plugin add ohflow@ohflow
 ```
 
-Both installs were tested with Claude Code 2.1.296 and Codex CLI 0.160.0, on Windows 11 and on
-Ubuntu 24.04. Older Codex builds have no `plugin marketplace` command. Later,
-`codex plugin marketplace upgrade ohflow` moves a Codex install to the newest release.
-
-**Any agent that reads Agent Skills**, with the [skills CLI](https://skills.sh) and Node 22.20 or
-later:
+### skills CLI
 
 ```bash
 npx skills add https://github.com/esinecan/ohflow/tree/release
-```
-
-It asks which agents to install for unless you name them with `-a claude-code`, `-a codex` or both,
-and it installs into the current project, or for your user with `-g`. `npx skills update` moves
-the install to the newest release. To stay on one release, install its tag from
-[the releases page](https://github.com/esinecan/ohflow/releases), such as
-`https://github.com/esinecan/ohflow/tree/ohflow-v0.0.29`. `npx skills add esinecan/ohflow` installs
-the newest commit on `main` instead, which may not have passed the release checks yet.
-
-**With git**, clone the `release` branch into the folder where your harness loads skills, such as
-the one Claude Code reads:
-
-```bash
-git clone -b release https://github.com/esinecan/ohflow ~/.claude/skills/ohflow
 ```
 
 ## With your agent
