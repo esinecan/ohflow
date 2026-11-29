@@ -8,16 +8,17 @@ passes, revises or escalates each milestone.
 
 This plugin holds one skill, `ohflow`, in Markdown. The first time you use it, the skill asks you
 before it downloads ohflow @VERSION@ from its GitHub release. It checks the download's SHA-256,
-unpacks it into `~/.ohflow/releases/@VERSION@/ohflow/`, and then follows the full ohflow skill in
-that folder. The full guide, the quickstart and the source are at https://github.com/esinecan/ohflow.
+unpacks it into `.ohflow/releases/@VERSION@/ohflow` under your home folder, and then follows the
+full ohflow skill there. The full guide, the quickstart and the source are at
+https://github.com/esinecan/ohflow.
 
 ## What it downloads
 
 - Once per ohflow version, after you agree: @URL@ (@SIZE@ MB). The installer in the skill refuses
   the file unless its SHA-256 is `@SHA256@`, the value that the release lists in its
   `manifest.json`.
-- The installer writes only to `~/.ohflow/releases/@VERSION@/`. An earlier version's folder stays
-  until you delete it.
+- The installer writes only to `.ohflow/releases/@VERSION@` in your home folder. The folder of an
+  earlier version stays until you delete it.
 
 ## What it needs
 
