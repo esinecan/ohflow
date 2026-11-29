@@ -297,22 +297,38 @@ The plugin's `skills/ohflow/RELEASE.json` names the release version and source S
 publish state shows only in its developer portal at https://claude.ai/directory/manage, so the
 listing's version stays null until someone reads it there.
 
-The listing itself needs the repository owner's claude.ai account and is submitted once:
+The developer portal's Validate checks more than `claude plugin validate`. On 29.11.2026 it read
+`claude-plugin` at `480f7a9` and reported two kinds of finding:
 
-1. In the claude.ai organization that will own the listing, connect GitHub with an account that
-   can push to this repository.
-2. In the developer portal, select Submit new, then Plugin bundle. Enter the repository, leave the
-   plugin path empty and enter `claude-plugin` as the branch. Select Validate and fix each
-   blocking finding in the generator.
-3. Check the listing details, answer the data handling questions, accept the directory terms and
-   policy, choose GitHub push webhook, turn on Auto-publish passing versions and submit.
-4. Select Set up push updates, which needs admin access to the repository.
+- An organization that is not Verified may ship only Markdown, text, JSON, YAML and PNG, JPEG,
+  GIF, WebP or ICO images, and a `package.json` only with listed fields. ohflow's Python,
+  JavaScript, CSS, HTML, font and script files therefore block the listing until the owning
+  organization is Verified.
+- Sixteen findings are marked "will be refused". Thirteen are files that read a credential from
+  the environment and can send it to a server, such as `scripts/ohflow/cloud_spend.py` with
+  `CLOUDFLARE_API_TOKEN` and the Worker's sources. Three are files that name the dashboard's font
+  file. The portal lets the owner submit such a version and appeal the refusal.
 
-Anthropic's documentation describes what follows the submission, and no ohflow listing has
-confirmed it yet. A person at Anthropic reviews the first version. Anthropic decides the publish
-setting, and the Auto-publish row of the plugin's Overview tab shows it. By default a reviewer
-publishes each version. When Anthropic lets passing versions publish themselves, a new `claude-plugin` commit
-goes live after its scan, unless the scan holds it for a reviewer. The listing serves the last
+An organization asks for Verified status under Help and appeals in the portal. The request needs a
+paid plan and a domain proven by a DNS TXT record. A person at Anthropic then checks that the legal
+name and the website match the domain. Verified status lets a plugin ship code that runs on the
+user's machine.
+
+The listing needs the repository owner's claude.ai account and is submitted once. In the developer
+portal, select Submit new, then Plugin bundle. Enter the repository, leave the plugin path empty,
+enter `claude-plugin` as the branch and select Validate. The later steps are the listing details,
+the data handling questions, the directory terms and policy, the Auto-publish passing versions
+toggle and the submission, which checks that the GitHub account connected on claude.ai can push to
+the repository. The portal reads the tracked branch about every 6 hours. Once the plugin is
+published, the Claude GitHub App, connected on the plugin's page, lets the directory pick up a push
+within minutes.
+
+The portal and Anthropic's documentation describe what follows the submission, and no ohflow
+listing has confirmed it yet. The author or a reviewer publishes the first version. Anthropic
+decides the publish setting, and the Auto-publish row of the plugin's Overview tab shows it. By
+default a reviewer publishes each version. When Anthropic lets passing versions publish
+themselves, a new `claude-plugin` commit goes live after its scan, unless the scan holds it for a
+reviewer. The listing serves the last
 published version until then. People who add ohflow on claude.ai get it in chat, in Cowork and,
 as `ohflow@synced`, in Claude Code sessions signed in with the same account. The skill's
 commands need a computer with Python, git, bash and the harness tools, which Claude Code has.
