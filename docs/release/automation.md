@@ -26,8 +26,8 @@ The ZIP contains the complete committed repository under `ohflow/`, including `s
 `RELEASE.json` with the version and source SHA. Timestamps, file order and permissions are
 fixed, and ZIP storage uses no compressor whose output might vary across versions.
 
-The builder also writes `ohflow-plugin-0.0.N.zip`, the plugin that Anthropic's and OpenAI's
-directories read, with the same fixed storage. [The Anthropic directory section](#anthropic-directory)
+The builder also writes `ohflow-plugin-0.0.N.zip`, the full plugin that Claude Code, Codex and
+OpenAI's directory install, with the same fixed storage. [The Anthropic directory section](#anthropic-directory)
 describes its tree. The adjacent `manifest.json` records the version, immutable tag, full source
 SHA, the size and SHA-256 of both ZIPs and every source file's SHA-256. The tag is
 `ohflow-v0.0.N`. No version file is committed back to `main`, so a promotion cannot cause another
@@ -42,7 +42,7 @@ of every required job must pass.
 
 The publisher requires a dedicated GitHub App installed only on this repository. Give it
 Contents write, Workflows write and Administration read. Contents writes tags, release assets,
-the release branch and the `claude-plugin` branch. Workflows permits advancing a ref when the validated commit includes
+the release branch and the branches `claude-plugin` and `claude-directory`. Workflows permits advancing a ref when the validated commit includes
 workflow files. Administration read checks that release immutability is enabled. It has no
 administration write permission. The workflow's ordinary token has Contents read and Actions
 read for validation evidence.
@@ -50,7 +50,7 @@ read for validation evidence.
 1. Create and install the App. Store its numeric App ID in the repository variable
    `OHFLOW_RELEASE_APP_ID` and its private key in the Actions secret
    `OHFLOW_RELEASE_APP_PRIVATE_KEY`. The workflow requests a short-lived token for this repository.
-2. Generate the four ref ruleset templates, substituting the App's ID:
+2. Generate the five ref ruleset templates, substituting the App's ID:
 
    ```bash
    python -m release.promote --rulesets 123456
@@ -60,8 +60,9 @@ read for validation evidence.
    creation, updates and deletion of `refs/heads/release`, with only this App allowed to bypass.
    `ohflow release tag creation` restricts creation of `refs/tags/ohflow-v*` to the App.
    `ohflow immutable release tags` restricts updates and deletion of those tags with no bypass.
-   `ohflow claude-plugin branch` restricts creation, updates and deletion of
-   `refs/heads/claude-plugin`, with only this App allowed to bypass. Audit them with an owner token using `GITHUB_REPOSITORY=owner/repo`, `GH_TOKEN` and
+   `ohflow claude-plugin branch` and `ohflow claude-directory branch` restrict creation, updates
+   and deletion of `refs/heads/claude-plugin` and `refs/heads/claude-directory`, with only this App
+   allowed to bypass. Audit them with an owner token using `GITHUB_REPOSITORY=owner/repo`, `GH_TOKEN` and
    `python -m release.promote --attest-rulesets 123456`. Store the resulting JSON in the
    repository variable `OHFLOW_RELEASE_RULESET_POLICY`.
    The audit requires visible bypass actors and rejects additional actors. GitHub omits these
@@ -95,10 +96,13 @@ publishes the release. A candidate artifact must hold exactly those files. A rel
 before the plugin ZIP lists two assets, so a retry of it still finds every asset it needs.
 The publisher verifies that the published release is immutable, re-reads the managed branch, then
 advances it without force. The branch never points at a version whose assets are still being
-uploaded. Then it writes the tree of the bundle's plugin ZIP to `claude-plugin`, as
-[the Anthropic directory section](#anthropic-directory) describes. An interrupted publisher can
-leave a draft, a complete release awaiting branch advancement, or an advanced `release` whose
-plugin commit is missing. A retry of the original run completes each of them.
+uploaded. Then it writes the tree of the bundle's plugin ZIP to `claude-plugin`, and after it the
+directory plugin to `claude-directory`, as [the Anthropic directory section](#anthropic-directory)
+describes. An interrupted publisher can leave a draft, a complete release awaiting branch
+advancement, or an advanced `release` whose plugin commits are missing. A retry of the original run
+completes each of them. A failed `claude-directory` write, for example, leaves `release` and
+`claude-plugin` advanced and skips the channel-record steps of `release.yml`. The retry then finds
+`claude-plugin` at the same version and tree, writes `claude-directory` and records every channel.
 
 Retry the original suite run ID after correcting the reported configuration or upload failure:
 
@@ -186,7 +190,7 @@ Publication, review and indexing can finish at different times.
 |---|---|
 | SkillsMP | A listing whose source link reads `main`, with the window in which `main` runs ahead of `release` recorded as the channel's source exception. [The SkillsMP section](#skillsmp) gives the rule and the check. |
 | skills.sh | A tag install whose locked commit equals the manifest source SHA, complete companion files and an update that follows `release`. [The skills.sh section](#skillssh) gives the commands and the results. |
-| Anthropic | A generated plugin on `claude-plugin` that Claude Code validates and loads, the directory's own validation and review, its publish setting, and an update that reaches the listing. [The Anthropic directory section](#anthropic-directory) gives the format and the steps. |
+| Anthropic | A generated Markdown plugin on `claude-directory` that Claude Code validates and whose installer installs and runs the release, the directory's own validation and review, its publish setting, and an update that reaches the listing. [The Anthropic directory section](#anthropic-directory) gives the format and the steps. |
 | OpenAI | A plugin ZIP from the same tree that Codex installs and loads, OpenAI's upload checks and review, and the hand steps of each version that goes to the directory. [The OpenAI plugin directory section](#openai-plugin-directory) gives the format and the steps. |
 
 These adapters own their credentials and vendor manifests. Package creation alone proves no
@@ -280,13 +284,15 @@ Anthropic's directory at claude.ai lists plugin bundles. It reads one plugin fol
 branch or tag of a public GitHub repository, and the folder must hold `.claude-plugin/plugin.json`,
 a README of at least 40 words and a license. A plugin of more than 512 files, or one with a
 non-image file over 256 KiB, is held for a reviewer on every version. `main` has more than 512
-files and test fixtures over 256 KiB, so the directory reads a generated plugin from the branch
-`claude-plugin` instead. `main` and `release` keep `SKILL.md` at the root, and the skills.sh
-install stays as it is.
+files and test fixtures over 256 KiB, so each promotion generates two plugins instead. The full
+plugin goes to the branch `claude-plugin`, which Claude Code and Codex install from GitHub and
+OpenAI takes as a ZIP. A Markdown plugin goes to the branch `claude-directory`, which the
+directory reads. `main` and `release` keep `SKILL.md` at the root, and the skills.sh install stays
+as it is.
 
-`release.claude_plugin` builds the plugin tree from the committed files alone, and the candidate
-job writes it once as `ohflow-plugin-0.0.N.zip`, under one top-level folder `ohflow/`. Anthropic
-reads the tree from `claude-plugin`, and OpenAI takes the same tree as that ZIP:
+`release.claude_plugin` builds the full plugin's tree from the committed files alone, and the
+candidate job writes it once as `ohflow-plugin-0.0.N.zip`, under one top-level folder `ohflow/`.
+`claude-plugin` holds this tree, and OpenAI takes the same tree as that ZIP:
 
 | Path in the plugin | Content |
 |---|---|
@@ -322,8 +328,40 @@ locally. A retry that finds the same version and tree makes no write. A tip with
 makes the write `stale`, and a tip with the same version and other content stops the publisher.
 The plugin's `skills/ohflow/RELEASE.json` names the release version and source SHA of each commit.
 
-`release.claude_plugin record` adds the write to the `anthropic` channel record with status
-`unknown`, ref `claude-plugin` and the commit URL as evidence. The directory's scan, review and
+The directory plugin on `claude-directory` holds only file types that an organization that is not
+Verified may ship. Its skill carries the full skill's description and an installer for its own
+release. On first use, the skill asks the user, then the installer downloads `manifest.json` and
+`ohflow-0.0.N.zip` from the release `ohflow-v0.0.N` of the same version. It unpacks the ZIP only if
+the ZIP's SHA-256 equals the package SHA-256 in that `manifest.json`, into
+`.ohflow/releases/0.0.N/ohflow` under the user's home folder, and Claude then follows the
+`SKILL.md` there. It never clones a
+repository. The publisher writes it after `claude-plugin`, in the same way and under the same
+rules:
+
+| Path in the plugin | Content |
+|---|---|
+| `.claude-plugin/plugin.json` | the same file as on `claude-plugin` |
+| `.claude-plugin/icon.png` | `release/openai/assets/logo.png`, the listing icon |
+| `README.md` | `release/claude-directory/README.md`, which names the download, its SHA-256 and what ohflow runs, sends and fetches |
+| `LICENSE` | the repository license |
+| `skills/ohflow/SKILL.md` | `release/claude-directory/SKILL.md` with the version, the release URL, the ZIP's size and SHA-256, and the description of the root `SKILL.md` |
+| `skills/ohflow/RELEASE.json` | the release version and source SHA |
+
+Besides the full plugin's checks, the generator applies the portal's rule for an organization that
+is not Verified: only Markdown, text, JSON, YAML, images and the license, no file that starts with
+`#!`, no `CLAUDE.md` or `AGENTS.md`, no package-manager file, and no hooks, servers or `bin/`. The
+package smoke runs the skill's own installer against the candidate's ZIP and `manifest.json` by
+`file://` URL, checks that a second run reuses the install and that executable modes survive, and
+runs the install check from the installed folder. To rehearse it:
+
+```bash
+python -m release.claude_plugin build --directory --bundle bundle --out claude-directory
+claude plugin validate --strict claude-directory
+python -m release.claude_plugin smoke-directory --tree claude-directory --bundle bundle
+```
+
+`release.claude_plugin record` adds the `claude-directory` write to the `anthropic` channel record
+with status `unknown`, ref `claude-directory` and the commit URL as evidence. The directory's scan, review and
 publish state shows only in its developer portal at https://claude.ai/directory/manage, so the
 listing's version stays null until someone reads it there.
 
@@ -339,6 +377,9 @@ The developer portal's Validate checks more than `claude plugin validate`. On 29
   `CLOUDFLARE_API_TOKEN` and the Worker's sources. Three are files that name the dashboard's font
   file. The portal lets the owner submit such a version and appeal the refusal.
 
+Those findings are about the full plugin. The directory plugin holds none of the files they name,
+because the code reaches the user's computer only through the installer.
+
 An organization asks for Verified status under Help and appeals in the portal. The request needs a
 paid plan and a domain proven by a DNS TXT record. A person at Anthropic then checks that the legal
 name and the website match the domain. Verified status lets a plugin ship code that runs on the
@@ -346,7 +387,7 @@ user's machine.
 
 The listing needs the repository owner's claude.ai account and is submitted once. In the developer
 portal, select Submit new, then Plugin bundle. Enter the repository, leave the plugin path empty,
-enter `claude-plugin` as the branch and select Validate. The later steps are the listing details,
+enter `claude-directory` as the branch and select Validate. The later steps are the listing details,
 the data handling questions, the directory terms and policy, the Auto-publish passing versions
 toggle and the submission, which checks that the GitHub account connected on claude.ai can push to
 the repository. The portal reads the tracked branch about every 6 hours. Once the plugin is
@@ -357,7 +398,7 @@ The portal and Anthropic's documentation describe what follows the submission, a
 listing has confirmed it yet. The author or a reviewer publishes the first version. Anthropic
 decides the publish setting, and the Auto-publish row of the plugin's Overview tab shows it. By
 default a reviewer publishes each version. When Anthropic lets passing versions publish
-themselves, a new `claude-plugin` commit goes live after its scan, unless the scan holds it for a
+themselves, a new `claude-directory` commit goes live after its scan, unless the scan holds it for a
 reviewer. The listing serves the last
 published version until then. People who add ohflow on claude.ai get it in chat, in Cowork and,
 as `ohflow@synced`, in Claude Code sessions signed in with the same account. The skill's
@@ -438,7 +479,10 @@ refuse `claude-plugin` commits through the fixture. They pack the plugin ZIP, re
 whose files differ from its manifest's list, refuse a plugin ZIP whose skill files differ from the
 portable ZIP, and retry a release from before the plugin ZIP with its two assets. They check that
 the Claude Code and Codex marketplace files list only this plugin, and that a tree without them
-still passes.
+still passes. For the directory plugin they check its six files and each rule for an organization
+that is not Verified, install a release through its installer, refuse a ZIP with one changed byte
+and a `manifest.json` of another release without writing a file, write `claude-directory` after
+`claude-plugin`, and stop a promotion whose `claude-directory` ruleset is missing.
 
 These checks cover the publisher's decisions. The production acceptance check follows merge:
 observe the actual Actions run, immutable release and protected branch, install its downloaded

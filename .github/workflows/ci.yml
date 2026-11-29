@@ -129,3 +129,14 @@ jobs:
         run: npm install --global @openai/codex@0.160.0
       - name: Install the plugin ZIP with Codex and run its skill
         run: python -m release.openai_plugin smoke --bundle dist
+      - name: Generate the directory plugin from the same candidate
+        run: python -m release.claude_plugin build --directory --bundle dist --out claude-directory
+      - name: Validate the directory plugin with Claude Code
+        env:
+          DISABLE_TELEMETRY: "1"
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        run: |
+          claude plugin validate --strict claude-directory/.claude-plugin/plugin.json
+          claude plugin validate --strict claude-directory
+      - name: Install the candidate through the directory plugin's installer and run it
+        run: python -m release.claude_plugin smoke-directory --tree claude-directory --bundle dist

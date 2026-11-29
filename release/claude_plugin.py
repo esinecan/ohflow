@@ -1,14 +1,16 @@
-"""Generate the plugin for Anthropic's and OpenAI's directories from one verified bundle, and keep it on its branch."""
+"""Generate the Claude plugin and the directory plugin from one verified bundle, and keep each on its branch."""
 from __future__ import annotations
 
 import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -16,8 +18,11 @@ from release import channels, openai_plugin
 from release.package import encoded, smoke_installed, verify
 
 BRANCH = "claude-plugin"
+DIRECTORY_BRANCH = "claude-directory"
 SKILL = "skills/ohflow"
 TEMPLATE = "release/claude"
+DIRECTORY_TEMPLATE = "release/claude-directory"
+ICON = "release/openai/assets/logo.png"
 CATALOG = ".claude-plugin/marketplace.json"
 LEFT_OUT = ("tests", ".github", "release")
 IMAGES = {".png": (b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82"), ".jpg": (b"\xff\xd8", b"\xff\xd9"),
@@ -30,6 +35,13 @@ NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
 DEVICE = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?")
 SYSTEM = {".DS_Store", "Thumbs.db", "desktop.ini", "__MACOSX"}
 LOCKS = ("package-lock.json", "npm-shrinkwrap.json", "bun.lock", "bun.lockb")
+UNVERIFIED = {".md", ".txt", ".json", ".yaml", ".yml", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}
+INSTRUCTIONS = {"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"}
+PACKAGES = {"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
+            "pnpm-workspace.yaml", "bun.lock", "bun.lockb", ".npmrc", "bunfig.toml", "uv.toml", "uv.lock",
+            "pyproject.toml", "Pipfile", "Pipfile.lock", "poetry.lock", "requirements.txt"}
+RUNS_CODE = {"hooks", "bin", ".mcp.json", ".lsp.json"}
+TOKEN = re.compile(r"@[A-Z0-9]+@")
 
 
 def bundle_files(bundle):
@@ -82,6 +94,57 @@ def tree_for(version, files):
             "LICENSE": (files["LICENSE"][0], 0o644),
             **extra, **skill_files(files)}
     return checked(tree)
+
+
+def filled(template, values):
+    text = template.decode("utf-8")
+    for token, value in values.items():
+        text = text.replace(token, value)
+    left = sorted(set(TOKEN.findall(text)))
+    if left:
+        raise ValueError(f"{DIRECTORY_TEMPLATE}/ names unknown values: {', '.join(left)}")
+    return text.encode("utf-8")
+
+
+def skill_description(skill):
+    head = skill.decode("utf-8").split("\n---", 1)[0]
+    line = next((line for line in head.splitlines() if line.startswith("description: ")), None)
+    if line is None:
+        raise ValueError("SKILL.md has no description line in its front matter")
+    return line[len("description: "):]
+
+
+def directory_tree(manifest, files, size):
+    template = {name[len(DIRECTORY_TEMPLATE) + 1:]: data for name, (data, _) in files.items()
+                if name.startswith(DIRECTORY_TEMPLATE + "/")}
+    if not template:
+        return None
+    if set(template) != {"SKILL.md", "README.md"}:
+        raise ValueError(f"{DIRECTORY_TEMPLATE}/ must hold exactly SKILL.md and README.md")
+    meta = metadata(files[f"{TEMPLATE}/plugin.json"][0], manifest["version"])
+    package = manifest["package"]
+    if package["file"] != f"ohflow-{manifest['version']}.zip":
+        raise ValueError(f"The directory installer expects ohflow-{manifest['version']}.zip, not {package['file']}")
+    release = f"{meta['repository']}/releases/download/{manifest['tag']}"
+    values = {"@VERSION@": manifest["version"], "@SHA256@": package["sha256"], "@SIZE@": f"{size / 1e6:.1f}",
+              "@TAG@": manifest["tag"], "@RELEASE@": release, "@URL@": f"{release}/{package['file']}",
+              "@DESCRIPTION@": skill_description(files["SKILL.md"][0])}
+    tree = {".claude-plugin/plugin.json": (encoded(meta), 0o644),
+            "README.md": (filled(template["README.md"], values), 0o644),
+            "LICENSE": (files["LICENSE"][0], 0o644),
+            f"{SKILL}/SKILL.md": (filled(template["SKILL.md"], values), 0o644),
+            f"{SKILL}/RELEASE.json": (files["RELEASE.json"][0], 0o644)}
+    if ICON in files:
+        tree[".claude-plugin/icon.png"] = (files[ICON][0], 0o644)
+    problems = check(tree) + check_directory(tree)
+    if problems:
+        raise ValueError("The directory plugin breaks directory rules: " + "; ".join(problems))
+    return dict(sorted(tree.items()))
+
+
+def generate_directory(bundle):
+    manifest, files = bundle_files(bundle)
+    return manifest, directory_tree(manifest, files, (bundle / manifest["package"]["file"]).stat().st_size)
 
 
 def generate(bundle):
@@ -172,6 +235,77 @@ def check(tree):
     return sorted(set(problems))
 
 
+def check_directory(tree):
+    problems = []
+    for name, (data, _) in tree.items():
+        path = PurePosixPath(name)
+        if path.suffix.lower() not in UNVERIFIED and path.name != "LICENSE":
+            problems.append(f"{name}: an organization that is not Verified ships only Markdown, text, JSON, YAML "
+                            "and images")
+        if data.startswith(b"#!"):
+            problems.append(f"{name}: a file that starts with #! needs a Verified organization")
+        if path.name in INSTRUCTIONS:
+            problems.append(f"{name}: CLAUDE.md, CLAUDE.local.md and AGENTS.md need a Verified organization")
+        if path.name in PACKAGES or (path.name.startswith("requirements") and path.suffix == ".txt"):
+            problems.append(f"{name}: a package-manager file needs a Verified organization")
+        if path.parts[0] in RUNS_CODE:
+            problems.append(f"{name}: hooks, servers and bin/ run code, which needs a Verified organization")
+    return sorted(set(problems))
+
+
+def installer(tree):
+    text = tree[f"{SKILL}/SKILL.md"][0].decode("utf-8").replace("\r\n", "\n")
+    blocks = re.findall(r"(?ms)^```python\n(.*?)^```", text)
+    if len(blocks) != 1:
+        raise ValueError(f"{SKILL}/SKILL.md must hold one python block, the installer")
+    return blocks[0]
+
+
+def run_installer(program, home, release=None):
+    if release is not None:
+        named = re.search(r'(?m)^release = ".*"$', program)
+        if not named:
+            raise ValueError("The installer names no release")
+        program = program.replace(named.group(0), f"release = {json.dumps(release)}")
+    home.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+    done = subprocess.run([sys.executable, "-I", "-"], input=program.encode("utf-8"), env=env,
+                          capture_output=True, timeout=600)
+    if done.returncode:
+        raise ValueError("The installer failed: " + done.stderr.decode("utf-8", errors="replace").strip())
+    return Path(done.stdout.decode("utf-8").strip().splitlines()[-1])
+
+
+def smoke_directory(directory, bundle):
+    tree = read(directory)
+    problems = check(tree) + check_directory(tree)
+    if problems:
+        raise ValueError("The directory plugin breaks directory rules: " + "; ".join(problems))
+    manifest = verify(bundle)
+    if json.loads(tree[f"{SKILL}/RELEASE.json"][0])["version"] != manifest["version"]:
+        raise ValueError(f"{directory} holds another version than {bundle}")
+    program = installer(tree)
+    with tempfile.TemporaryDirectory(prefix="ohflow-claude-directory-") as scratch:
+        root = Path(scratch)
+        home = root / "home"
+        installed = run_installer(program, home, bundle.resolve().as_uri())
+        expected = home / ".ohflow" / "releases" / manifest["version"] / "ohflow"
+        if not (installed / "SKILL.md").is_file() or not installed.samefile(expected):
+            raise ValueError(f"The installer put ohflow in {installed}, not {expected}")
+        if not run_installer(program, home, (root / "absent").as_uri()).samefile(installed):
+            raise ValueError("A second installer run must reuse the install")
+        if os.name != "nt":
+            with zipfile.ZipFile(bundle / manifest["package"]["file"]) as archive:
+                lost = [info.filename for info in archive.infolist() if (info.external_attr >> 16) & 0o111
+                        and not os.access(installed.parent / info.filename, os.X_OK)]
+            if lost:
+                raise ValueError("The installer lost the executable mode of " + ", ".join(lost))
+        work = root / "work"
+        work.mkdir()
+        smoke_installed(installed, work)
+    return manifest
+
+
 def rewriting_attributes(text):
     for line in text.splitlines():
         if line.strip().startswith("#"):
@@ -241,31 +375,33 @@ def generation(version):
     return int(version.rsplit(".", 1)[1])
 
 
-def tip_identity(api, commit):
+def tip_identity(api, commit, branch):
     tree = api.request(f"/git/commits/{commit}")["tree"]["sha"]
     listing = api.request(f"/git/trees/{tree}?recursive=1")
     entry = next((e for e in listing["tree"] if e["path"] == f"{SKILL}/RELEASE.json"), None)
     if listing.get("truncated") or entry is None:
-        raise ValueError(f"{BRANCH} holds no readable {SKILL}/RELEASE.json. Restore the managed branch.")
+        raise ValueError(f"{branch} holds no readable {SKILL}/RELEASE.json. Restore the managed branch.")
     blob = api.request(f"/git/blobs/{entry['sha']}")
     return tree, json.loads(base64.b64decode(blob["content"]))
 
 
-def publish(reader, writer, repository, bundle):
-    manifest, tree = generate(bundle)
+def publish(reader, writer, repository, bundle, branch=BRANCH, build=generate):
+    manifest, tree = build(bundle)
+    if tree is None:
+        return None
     expected = tree_sha(tree)
     version, source = manifest["version"], manifest["source_sha"]
-    result = {"version": version, "source_sha": source, "branch": BRANCH}
-    current = reader.request(f"/git/ref/heads/{BRANCH}", missing=True)
+    result = {"version": version, "source_sha": source, "branch": branch}
+    current = reader.request(f"/git/ref/heads/{branch}", missing=True)
     parent = current["object"]["sha"] if current else None
     if parent:
-        held_tree, held = tip_identity(reader, parent)
+        held_tree, held = tip_identity(reader, parent, branch)
         if generation(held["version"]) > generation(version):
             return {**result, "result": "stale", "commit": parent, "tree": held_tree,
                     "url": f"https://github.com/{repository}/commit/{parent}"}
         if held["version"] == version:
             if held_tree != expected or held.get("source_sha") != source:
-                raise ValueError(f"{BRANCH} already holds {version} with other content. Never overwrite it.")
+                raise ValueError(f"{branch} already holds {version} with other content. Never overwrite it.")
             return {**result, "result": "same", "commit": parent, "tree": held_tree,
                     "url": f"https://github.com/{repository}/commit/{parent}"}
     source_tree = reader.request(f"/git/commits/{source}")["tree"]["sha"]
@@ -288,23 +424,29 @@ def publish(reader, writer, repository, bundle):
     commit = writer.request("/git/commits", "POST", {"message": message, "tree": made,
                                                      "parents": [parent] if parent else []})["sha"]
     if parent:
-        writer.request(f"/git/refs/heads/{BRANCH}", "PATCH", {"sha": commit, "force": False})
+        writer.request(f"/git/refs/heads/{branch}", "PATCH", {"sha": commit, "force": False})
     else:
-        writer.request("/git/refs", "POST", {"ref": f"refs/heads/{BRANCH}", "sha": commit})
-    if reader.request(f"/git/ref/heads/{BRANCH}")["object"]["sha"] != commit:
-        raise ValueError(f"{BRANCH} ref readback differs. Retry the original run.")
+        writer.request("/git/refs", "POST", {"ref": f"refs/heads/{branch}", "sha": commit})
+    if reader.request(f"/git/ref/heads/{branch}")["object"]["sha"] != commit:
+        raise ValueError(f"{branch} ref readback differs. Retry the original run.")
     return {**result, "result": "advance" if parent else "create", "commit": commit, "tree": made,
             "url": f"https://github.com/{repository}/commit/{commit}"}
 
 
+def publish_directory(reader, writer, repository, bundle):
+    return publish(reader, writer, repository, bundle, DIRECTORY_BRANCH, generate_directory)
+
+
 def record(bundle, records, promotion):
-    written = json.loads(promotion.read_bytes()).get("claude_plugin")
+    promoted = json.loads(promotion.read_bytes())
+    written = promoted.get("claude_directory") or promoted.get("claude_plugin")
     if not written:
         return None
-    note = (f"{written['result']}: {BRANCH} commit {written['commit']} holds {written['version']} from "
+    branch = written["branch"]
+    note = (f"{written['result']}: {branch} commit {written['commit']} holds {written['version']} from "
             f"{written['source_sha']}. The directory scans the branch, and Anthropic's publish setting decides "
             "when the version goes live. Read the listing state in the developer portal.")
-    observed = {"version": None, "source_sha": None, "ref": BRANCH, "package_sha256": None}
+    observed = {"version": None, "source_sha": None, "ref": branch, "package_sha256": None}
     return channels.observe(bundle, records, "anthropic", "unknown", written["url"], note, observed)
 
 
@@ -314,7 +456,11 @@ def main():
     build = sub.add_parser("build")
     build.add_argument("--bundle", type=Path, required=True)
     build.add_argument("--out", type=Path, required=True)
+    build.add_argument("--directory", action="store_true", help="build the Markdown plugin for the directory")
     sub.add_parser("smoke").add_argument("--tree", type=Path, required=True)
+    listing = sub.add_parser("smoke-directory")
+    listing.add_argument("--tree", type=Path, required=True)
+    listing.add_argument("--bundle", type=Path, required=True)
     note = sub.add_parser("record")
     note.add_argument("--bundle", type=Path, required=True)
     note.add_argument("--records", type=Path, required=True)
@@ -322,13 +468,18 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "build":
-            manifest, tree = generate(args.bundle)
+            manifest, tree = (generate_directory if args.directory else generate)(args.bundle)
+            if tree is None:
+                raise ValueError(f"{args.bundle} holds no {DIRECTORY_TEMPLATE}/")
             write(tree, args.out)
-            print(f"CLAUDE PLUGIN OK: {manifest['version']} {manifest['source_sha']} "
-                  f"{len(tree)} files, tree {tree_sha(tree)}")
+            print(f"CLAUDE {'DIRECTORY' if args.directory else 'PLUGIN'} OK: {manifest['version']} "
+                  f"{manifest['source_sha']} {len(tree)} files, tree {tree_sha(tree)}")
         elif args.command == "smoke":
             smoke(args.tree)
             print(f"CLAUDE PLUGIN SMOKE OK: {args.tree}")
+        elif args.command == "smoke-directory":
+            manifest = smoke_directory(args.tree, args.bundle)
+            print(f"CLAUDE DIRECTORY SMOKE OK: {args.tree} installed {manifest['package']['file']} and ran its skill")
         else:
             result = record(args.bundle, args.records, args.promotion)
             print("CLAUDE PLUGIN RECORD: " + (result["attempts"][-1]["note"] if result else "no plugin write to record"))
