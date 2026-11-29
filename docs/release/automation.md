@@ -164,8 +164,17 @@ Each attempt records its UTC time, status, evidence URL, note and observed ident
 statuses are `published`, `pending_review`, `pending_indexing`, `failed`, `manual_action` and
 `unknown`. Record observed values with `--observed-version`, `--observed-source-sha`,
 `--observed-ref` and `--observed-package-sha256` only when the channel exposes evidence for them.
-Unknown values stay null. Alignment is `verified` only when version, SHA and checksum all match,
-`drift` when an observed identity conflicts, and `unknown` when the evidence is incomplete.
+Unknown values stay null. A Git channel installs no package, so `--observed-tree` takes the folder
+that the channel installed and records `files_sha256`, the SHA-256 of that folder's file list in the
+form of the manifest's `source_files`. The list leaves out `RELEASE.json` and every `.git` and
+`__pycache__` folder. A file that differs from the committed file only by CRLF line endings counts
+as the committed file, because Git for Windows checks text out that way by default. The tree must
+hold the whole committed source, as a skills.sh install does. The plugin tree of the Anthropic and
+OpenAI channels leaves out `tests/`, `.github/` and `release/`, so its tree would show as drift.
+
+Alignment is `verified` when version and SHA match and either the package checksum or the
+installed files match the manifest. It is `drift` when an observed value conflicts, and `unknown`
+when the evidence is incomplete.
 
 Preserve each channel's JSON file as that job's evidence and pass the same file to its next
 attempt. Independent jobs own different files, so they need no shared mutable status document.
@@ -223,19 +232,19 @@ The CLI also installs from an archive URL, but it refuses an archive larger than
 `SKILLS_DOWNLOAD_MAX_BYTES` raises the limit. `ohflow-0.0.29.zip` has 10,512,985 bytes, so the
 CLI refuses the release asset by default.
 
-For a channel attempt, install the release tag with telemetry off and compare the locked `commit`
-with the manifest `source_sha`:
+For a channel attempt, install the release tag in an empty project with telemetry off. Record the
+locked `commit` as the observed SHA and the installed folder as the observed tree:
 
 ```bash
-DISABLE_TELEMETRY=1 npx skills add https://github.com/esinecan/ohflow/tree/ohflow-v0.0.N -a claude-code -y --json
+DISABLE_TELEMETRY=1 npx skills add https://github.com/esinecan/ohflow/tree/ohflow-v0.0.N -a codex -y --json
 python -m release.channels record --bundle bundle --records status --channel skills-sh \
   --status pending_indexing --evidence https://skills.sh/esinecan/ohflow/ohflow \
   --observed-version 0.0.N --observed-source-sha <locked commit> --observed-ref release \
-  --note "Listing not yet indexed. A Git install exposes no package checksum."
+  --observed-tree <project>/.agents/skills/ohflow --note "Listing not yet indexed."
 ```
 
-Use `published` when `https://skills.sh/esinecan/ohflow/ohflow` shows the skill. A Git install
-exposes no package SHA-256, so the alignment of this channel stays `unknown` under the rule above.
+Use `published` when `https://skills.sh/esinecan/ohflow/ohflow` shows the skill. The alignment is
+`verified` when the locked commit and the installed files match the release.
 
 ### Anthropic directory
 
