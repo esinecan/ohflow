@@ -7,7 +7,7 @@
   "extensions": {
     "com.openai": {
       "publication": {
-        "release_notes": "ohflow 0.0.54 from 9736cbd370ff5479be8f567bb581a805f1791eb0"
+        "release_notes": "ohflow 0.0.58 from fb7013a48d9608cc48079e4dd6b2de1d550a76bf"
       }
     }
   },
@@ -47,5 +47,5 @@
   "repository": "https://github.com/esinecan/ohflow",
   "requires_local_executor": true,
   "skills": "./skills/",
-  "version": "0.0.54"
+  "version": "0.0.58"
 }
