@@ -164,8 +164,17 @@ Each attempt records its UTC time, status, evidence URL, note and observed ident
 statuses are `published`, `pending_review`, `pending_indexing`, `failed`, `manual_action` and
 `unknown`. Record observed values with `--observed-version`, `--observed-source-sha`,
 `--observed-ref` and `--observed-package-sha256` only when the channel exposes evidence for them.
-Unknown values stay null. Alignment is `verified` only when version, SHA and checksum all match,
-`drift` when an observed identity conflicts, and `unknown` when the evidence is incomplete.
+Unknown values stay null. A Git channel installs no package, so `--observed-tree` takes the folder
+that the channel installed and records `files_sha256`, the SHA-256 of that folder's file list in the
+form of the manifest's `source_files`. The list leaves out `RELEASE.json` and every `.git` and
+`__pycache__` folder. A file that differs from the committed file only by CRLF line endings counts
+as the committed file, because Git for Windows checks text out that way by default. The tree must
+hold the whole committed source, as a skills.sh install does. The plugin tree of the Anthropic and
+OpenAI channels leaves out `tests/`, `.github/` and `release/`, so its tree would show as drift.
+
+Alignment is `verified` when version and SHA match and either the package checksum or the
+installed files match the manifest. It is `drift` when an observed value conflicts, and `unknown`
+when the evidence is incomplete.
 
 Preserve each channel's JSON file as that job's evidence and pass the same file to its next
 attempt. Independent jobs own different files, so they need no shared mutable status document.
@@ -223,19 +232,19 @@ The CLI also installs from an archive URL, but it refuses an archive larger than
 `SKILLS_DOWNLOAD_MAX_BYTES` raises the limit. `ohflow-0.0.29.zip` has 10,512,985 bytes, so the
 CLI refuses the release asset by default.
 
-For a channel attempt, install the release tag with telemetry off and compare the locked `commit`
-with the manifest `source_sha`:
+For a channel attempt, install the release tag in an empty project with telemetry off. Record the
+locked `commit` as the observed SHA and the installed folder as the observed tree:
 
 ```bash
-DISABLE_TELEMETRY=1 npx skills add https://github.com/esinecan/ohflow/tree/ohflow-v0.0.N -a claude-code -y --json
+DISABLE_TELEMETRY=1 npx skills add https://github.com/esinecan/ohflow/tree/ohflow-v0.0.N -a codex -y --json
 python -m release.channels record --bundle bundle --records status --channel skills-sh \
   --status pending_indexing --evidence https://skills.sh/esinecan/ohflow/ohflow \
   --observed-version 0.0.N --observed-source-sha <locked commit> --observed-ref release \
-  --note "Listing not yet indexed. A Git install exposes no package checksum."
+  --observed-tree <project>/.agents/skills/ohflow --note "Listing not yet indexed."
 ```
 
-Use `published` when `https://skills.sh/esinecan/ohflow/ohflow` shows the skill. A Git install
-exposes no package SHA-256, so the alignment of this channel stays `unknown` under the rule above.
+Use `published` when `https://skills.sh/esinecan/ohflow/ohflow` shows the skill. The alignment is
+`verified` when the locked commit and the installed files match the release.
 
 ### Anthropic directory
 
@@ -290,22 +299,38 @@ The plugin's `skills/ohflow/RELEASE.json` names the release version and source S
 publish state shows only in its developer portal at https://claude.ai/directory/manage, so the
 listing's version stays null until someone reads it there.
 
-The listing itself needs the repository owner's claude.ai account and is submitted once:
+The developer portal's Validate checks more than `claude plugin validate`. On 29.11.2026 it read
+`claude-plugin` at `480f7a9` and reported two kinds of finding:
 
-1. In the claude.ai organization that will own the listing, connect GitHub with an account that
-   can push to this repository.
-2. In the developer portal, select Submit new, then Plugin bundle. Enter the repository, leave the
-   plugin path empty and enter `claude-plugin` as the branch. Select Validate and fix each
-   blocking finding in the generator.
-3. Check the listing details, answer the data handling questions, accept the directory terms and
-   policy, choose GitHub push webhook, turn on Auto-publish passing versions and submit.
-4. Select Set up push updates, which needs admin access to the repository.
+- An organization that is not Verified may ship only Markdown, text, JSON, YAML and PNG, JPEG,
+  GIF, WebP or ICO images, and a `package.json` only with listed fields. ohflow's Python,
+  JavaScript, CSS, HTML, font and script files therefore block the listing until the owning
+  organization is Verified.
+- Sixteen findings are marked "will be refused". Thirteen are files that read a credential from
+  the environment and can send it to a server, such as `scripts/ohflow/cloud_spend.py` with
+  `CLOUDFLARE_API_TOKEN` and the Worker's sources. Three are files that name the dashboard's font
+  file. The portal lets the owner submit such a version and appeal the refusal.
 
-Anthropic's documentation describes what follows the submission, and no ohflow listing has
-confirmed it yet. A person at Anthropic reviews the first version. Anthropic decides the publish
-setting, and the Auto-publish row of the plugin's Overview tab shows it. By default a reviewer
-publishes each version. When Anthropic lets passing versions publish themselves, a new `claude-plugin` commit
-goes live after its scan, unless the scan holds it for a reviewer. The listing serves the last
+An organization asks for Verified status under Help and appeals in the portal. The request needs a
+paid plan and a domain proven by a DNS TXT record. A person at Anthropic then checks that the legal
+name and the website match the domain. Verified status lets a plugin ship code that runs on the
+user's machine.
+
+The listing needs the repository owner's claude.ai account and is submitted once. In the developer
+portal, select Submit new, then Plugin bundle. Enter the repository, leave the plugin path empty,
+enter `claude-plugin` as the branch and select Validate. The later steps are the listing details,
+the data handling questions, the directory terms and policy, the Auto-publish passing versions
+toggle and the submission, which checks that the GitHub account connected on claude.ai can push to
+the repository. The portal reads the tracked branch about every 6 hours. Once the plugin is
+published, the Claude GitHub App, connected on the plugin's page, lets the directory pick up a push
+within minutes.
+
+The portal and Anthropic's documentation describe what follows the submission, and no ohflow
+listing has confirmed it yet. The author or a reviewer publishes the first version. Anthropic
+decides the publish setting, and the Auto-publish row of the plugin's Overview tab shows it. By
+default a reviewer publishes each version. When Anthropic lets passing versions publish
+themselves, a new `claude-plugin` commit goes live after its scan, unless the scan holds it for a
+reviewer. The listing serves the last
 published version until then. People who add ohflow on claude.ai get it in chat, in Cowork and,
 as `ohflow@synced`, in Claude Code sessions signed in with the same account. The skill's
 commands need a computer with Python, git, bash and the harness tools, which Claude Code has.

@@ -19,13 +19,40 @@ def desired(bundle):
             "manifest_sha256": digest((bundle / "manifest.json").read_bytes())}
 
 
-def alignment(record):
+def files_digest(files):
+    return digest(encoded(files))
+
+
+def tree_files(root, expected):
+    root = Path(root).resolve()
+    files = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        if not path.is_file() or any(part in (".git", "__pycache__") for part in relative.parts[:-1]):
+            continue
+        name = relative.as_posix()
+        if name == "RELEASE.json":
+            continue
+        data = path.read_bytes()
+        files[name] = digest(data)
+        if files[name] != expected.get(name) and digest(data.replace(b"\r\n", b"\n")) == expected.get(name):
+            files[name] = expected[name]
+    return files
+
+
+def alignment(record, expected_files_sha256=None):
     observed = record["observed"]
     expected = record["desired"]
     keys = ("version", "source_sha", "package_sha256")
-    if any(observed.get(k) is not None and observed[k] != expected[k] for k in keys):
+    tree = observed.get("files_sha256")
+    tree_known = tree is not None and expected_files_sha256 is not None
+    if (any(observed.get(k) is not None and observed[k] != expected[k] for k in keys)
+            or (tree_known and tree != expected_files_sha256)):
         return "drift"
-    return "verified" if all(observed.get(k) == expected[k] for k in keys) else "unknown"
+    same = {k: observed.get(k) == expected[k] for k in keys}
+    if same["version"] and same["source_sha"] and (same["package_sha256"] or tree_known):
+        return "verified"
+    return "unknown"
 
 
 def initialize(bundle, directory):
@@ -39,7 +66,8 @@ def initialize(bundle, directory):
                 raise ValueError(f"{channel}: use a separate status directory for each release")
             continue
         record = {"schema": 1, "channel": channel, "desired": identity,
-                  "observed": {"version": None, "source_sha": None, "ref": None, "package_sha256": None},
+                  "observed": {"version": None, "source_sha": None, "ref": None, "package_sha256": None,
+                               "files_sha256": None},
                   "status": "unknown", "alignment": "unknown", "attempts": []}
         path.write_bytes(encoded(record))
 
@@ -56,7 +84,7 @@ def observe(bundle, directory, channel, status, evidence, note, observed):
         raise ValueError("An attempt requires a supported status, HTTPS evidence URL and actionable note")
     record = load_record(bundle, directory, channel)
     record["status"], record["observed"] = status, observed
-    record["alignment"] = alignment(record)
+    record["alignment"] = alignment(record, files_digest(verify(bundle)["source_files"]))
     record["attempts"].append({"at": datetime.now(timezone.utc).isoformat(), "status": status,
                                "evidence": evidence, "note": note, "observed": observed,
                                "alignment": record["alignment"]})
@@ -75,6 +103,7 @@ def main():
     parser.add_argument("--note")
     for key in ("version", "source-sha", "ref", "package-sha256"):
         parser.add_argument(f"--observed-{key}")
+    parser.add_argument("--observed-tree", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "init":
@@ -83,6 +112,11 @@ def main():
             parser.error("--channel is required")
         if args.command == "record":
             observed = {key: getattr(args, f"observed_{key}") for key in ("version", "source_sha", "ref", "package_sha256")}
+            observed["files_sha256"] = None
+            if args.observed_tree:
+                if not args.observed_tree.is_dir():
+                    raise ValueError(f"--observed-tree is not a directory: {args.observed_tree}")
+                observed["files_sha256"] = files_digest(tree_files(args.observed_tree, verify(args.bundle)["source_files"]))
             result = observe(args.bundle, args.records, args.channel, args.status, args.evidence or "",
                              args.note or "", observed)
         elif args.command == "retry":
