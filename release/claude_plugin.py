@@ -123,8 +123,11 @@ def directory_tree(manifest, files, size):
         raise ValueError(f"{DIRECTORY_TEMPLATE}/ must hold exactly SKILL.md and README.md")
     meta = metadata(files[f"{TEMPLATE}/plugin.json"][0], manifest["version"])
     package = manifest["package"]
+    if package["file"] != f"ohflow-{manifest['version']}.zip":
+        raise ValueError(f"The directory installer expects ohflow-{manifest['version']}.zip, not {package['file']}")
+    release = f"{meta['repository']}/releases/download/{manifest['tag']}"
     values = {"@VERSION@": manifest["version"], "@SHA256@": package["sha256"], "@SIZE@": f"{size / 1e6:.1f}",
-              "@URL@": f"{meta['repository']}/releases/download/{manifest['tag']}/{package['file']}",
+              "@TAG@": manifest["tag"], "@RELEASE@": release, "@URL@": f"{release}/{package['file']}",
               "@DESCRIPTION@": skill_description(files["SKILL.md"][0])}
     tree = {".claude-plugin/plugin.json": (encoded(meta), 0o644),
             "README.md": (filled(template["README.md"], values), 0o644),
@@ -258,12 +261,12 @@ def installer(tree):
     return blocks[0]
 
 
-def run_installer(program, home, url=None):
-    if url is not None:
-        released = re.search(r'(?m)^url = ".*"$', program)
-        if not released:
-            raise ValueError("The installer names no release URL")
-        program = program.replace(released.group(0), f"url = {json.dumps(url)}")
+def run_installer(program, home, release=None):
+    if release is not None:
+        named = re.search(r'(?m)^release = ".*"$', program)
+        if not named:
+            raise ValueError("The installer names no release")
+        program = program.replace(named.group(0), f"release = {json.dumps(release)}")
     home.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
     done = subprocess.run([sys.executable, "-I", "-"], input=program.encode("utf-8"), env=env,
@@ -285,11 +288,11 @@ def smoke_directory(directory, bundle):
     with tempfile.TemporaryDirectory(prefix="ohflow-claude-directory-") as scratch:
         root = Path(scratch)
         home = root / "home"
-        installed = run_installer(program, home, (bundle / manifest["package"]["file"]).resolve().as_uri())
+        installed = run_installer(program, home, bundle.resolve().as_uri())
         expected = home / ".ohflow" / "releases" / manifest["version"] / "ohflow"
         if not (installed / "SKILL.md").is_file() or not installed.samefile(expected):
             raise ValueError(f"The installer put ohflow in {installed}, not {expected}")
-        if not run_installer(program, home, (root / "absent.zip").as_uri()).samefile(installed):
+        if not run_installer(program, home, (root / "absent").as_uri()).samefile(installed):
             raise ValueError("A second installer run must reuse the install")
         if os.name != "nt":
             with zipfile.ZipFile(bundle / manifest["package"]["file"]) as archive:

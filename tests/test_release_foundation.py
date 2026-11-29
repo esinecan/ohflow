@@ -744,10 +744,11 @@ class ReleaseFoundation(unittest.TestCase):
                                         f"{claude_plugin.SKILL}/RELEASE.json", f"{claude_plugin.SKILL}/SKILL.md"])
         self.assertEqual((claude_plugin.check(tree), claude_plugin.check_directory(tree)), ([], []))
         skill = tree[f"{claude_plugin.SKILL}/SKILL.md"][0].decode("utf-8")
-        package_file = self.manifest["package"]["file"]
-        url = f"https://github.com/esinecan/ohflow/releases/download/{self.manifest['tag']}/{package_file}"
-        for value in (self.manifest["version"], self.manifest["package"]["sha256"], url):
+        release = f"https://github.com/esinecan/ohflow/releases/download/{self.manifest['tag']}"
+        for value in (self.manifest["version"], self.manifest["package"]["sha256"], f'release = "{release}"'):
             self.assertIn(value, skill)
+        self.assertIn(f"{release}/{self.manifest['package']['file']}", tree["README.md"][0].decode("utf-8"))
+        self.assertNotIn("git clone", skill)
         self.assertIsNone(claude_plugin.TOKEN.search(skill + tree["README.md"][0].decode("utf-8")))
         source = claude_plugin.bundle_files(self.bundle)[1]
         self.assertEqual(claude_plugin.skill_description(tree[f"{claude_plugin.SKILL}/SKILL.md"][0]),
@@ -776,11 +777,22 @@ class ReleaseFoundation(unittest.TestCase):
         claude_plugin.write(self.directory_tree(), out)
         self.assertEqual(claude_plugin.smoke_directory(out, self.bundle)["version"], self.manifest["version"])
         program = claude_plugin.installer(self.directory_tree())
-        forged = program.replace(self.manifest["package"]["sha256"], "0" * 64)
-        home = self.directory / "forged-home"
-        archive = (self.bundle / self.manifest["package"]["file"]).resolve().as_uri()
-        with self.assertRaisesRegex(ValueError, "another SHA-256"):
-            claude_plugin.run_installer(forged, home, archive)
+        tampered = self.directory / "tampered"
+        shutil.copytree(self.bundle, tampered)
+        archive = tampered / self.manifest["package"]["file"]
+        data = bytearray(archive.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        archive.write_bytes(bytes(data))
+        home = self.directory / "tampered-home"
+        with self.assertRaisesRegex(ValueError, "another SHA-256 than its manifest.json"):
+            claude_plugin.run_installer(program, home, tampered.resolve().as_uri())
+        self.assertFalse((home / ".ohflow").exists())
+        other = self.directory / "other-release"
+        shutil.copytree(self.bundle, other)
+        manifest = json.loads((other / "manifest.json").read_bytes())
+        (other / "manifest.json").write_bytes(package.encoded({**manifest, "version": "0.0.1"}))
+        with self.assertRaisesRegex(ValueError, "describes another release"):
+            claude_plugin.run_installer(program, home, other.resolve().as_uri())
         self.assertFalse((home / ".ohflow").exists())
 
     def test_promotion_writes_the_directory_branch_after_the_plugin_branch(self):

@@ -14,9 +14,9 @@ https://github.com/esinecan/ohflow.
 
 ## What it downloads
 
-- Once per ohflow version, after you agree: @URL@ (@SIZE@ MB). The installer in the skill refuses
-  the file unless its SHA-256 is `@SHA256@`, the value that the release lists in its
-  `manifest.json`.
+- Once per ohflow version, after you agree: `manifest.json` and @URL@ (@SIZE@ MB), both from the
+  release `@TAG@`. The installer unpacks the ZIP only if its SHA-256 equals the package SHA-256 in
+  that `manifest.json`, which is `@SHA256@` for this version. It never clones a repository.
 - The installer writes only to `.ohflow/releases/@VERSION@` in your home folder. The folder of an
   earlier version stays until you delete it.
 
