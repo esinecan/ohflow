@@ -100,7 +100,9 @@ uploaded. Then it writes the tree of the bundle's plugin ZIP to `claude-plugin`,
 directory plugin to `claude-directory`, as [the Anthropic directory section](#anthropic-directory)
 describes. An interrupted publisher can leave a draft, a complete release awaiting branch
 advancement, or an advanced `release` whose plugin commits are missing. A retry of the original run
-completes each of them.
+completes each of them. A failed `claude-directory` write, for example, leaves `release` and
+`claude-plugin` advanced and skips the channel-record steps of `release.yml`. The retry then finds
+`claude-plugin` at the same version and tree, writes `claude-directory` and records every channel.
 
 Retry the original suite run ID after correcting the reported configuration or upload failure:
 
