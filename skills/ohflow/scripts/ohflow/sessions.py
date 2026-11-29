@@ -407,7 +407,7 @@ def status(root: Path, name: str | None = None) -> dict[str, Any]:
             {"name": s.name, "state": _state(s),
              "turn": s.current.number if s.current else None,
              "undelivered": sum(1 for t in s.turns if t.number not in s.delivered
-                                and _exit_record(w, t.number) is not None),
+                                and _exit_record(s, t.number) is not None),
              "queued": len(s.queued), "age_s": round(now - s.opened_at),
              "cost": _cost(s), "harness": s.harness, "model": s.model}
             for s in sessions.values()]}
