@@ -1,7 +1,7 @@
 {
   "coord": "01.sweep/01.flaky",
   "attempt": 2,
-  "conversation_id": "2026-09-29T00-11-41-705Z_01a0ea80-c108-77e0-943d-f45dde73c424",
+  "conversation_id": "01a0ea80",
   "transcript_dir": "C:\\fixture\\g1\\work\\real\\out\\r-20260929-021128-7974ff3a\\phases\\01.sweep\\01.flaky\\attempts\\02\\session",
   "execution_status": "finished",
   "tools": [
