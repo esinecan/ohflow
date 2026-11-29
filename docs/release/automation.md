@@ -156,16 +156,26 @@ that result, submits through its verified vendor interface and records the attem
 
 ```bash
 python -m release.channels record --bundle bundle --records status --channel skillsmp \
-  --status pending_indexing --evidence https://example.com/listing \
-  --note "Refresh requested. Indexer exposes no source SHA or checksum."
+  --status pending_indexing \
+  --evidence "https://skillsmp.com/api/v1/skills/search?creator=esinecan" \
+  --note "No catalog sync since this release. The index exposes no source SHA or checksum."
 ```
 
 Each attempt records its UTC time, status, evidence URL, note and observed identity. Supported
 statuses are `published`, `pending_review`, `pending_indexing`, `failed`, `manual_action` and
 `unknown`. Record observed values with `--observed-version`, `--observed-source-sha`,
 `--observed-ref` and `--observed-package-sha256` only when the channel exposes evidence for them.
-Unknown values stay null. Alignment is `verified` only when version, SHA and checksum all match,
-`drift` when an observed identity conflicts, and `unknown` when the evidence is incomplete.
+Unknown values stay null. A Git channel installs no package, so `--observed-tree` takes the folder
+that the channel installed and records `files_sha256`, the SHA-256 of that folder's file list in the
+form of the manifest's `source_files`. The list leaves out `RELEASE.json` and every `.git` and
+`__pycache__` folder. A file that differs from the committed file only by CRLF line endings counts
+as the committed file, because Git for Windows checks text out that way by default. The tree must
+hold the whole committed source, as a skills.sh install does. The plugin tree of the Anthropic and
+OpenAI channels leaves out `tests/`, `.github/` and `release/`, so its tree would show as drift.
+
+Alignment is `verified` when version and SHA match and either the package checksum or the
+installed files match the manifest. It is `drift` when an observed value conflicts, and `unknown`
+when the evidence is incomplete.
 
 Preserve each channel's JSON file as that job's evidence and pass the same file to its next
 attempt. Independent jobs own different files, so they need no shared mutable status document.
@@ -174,13 +184,40 @@ Publication, review and indexing can finish at different times.
 
 | Channel | What its adapter must prove |
 |---|---|
-| SkillsMP | Listing, refresh mechanism and supported branch selection. Default-branch-only indexing requires an explicit source exception. |
+| SkillsMP | A listing whose source link reads `main`, with the window in which `main` runs ahead of `release` recorded as the channel's source exception. [The SkillsMP section](#skillsmp) gives the rule and the check. |
 | skills.sh | A tag install whose locked commit equals the manifest source SHA, complete companion files and an update that follows `release`. [The skills.sh section](#skillssh) gives the commands and the results. |
 | Anthropic | A generated plugin on `claude-plugin` that Claude Code validates and loads, the directory's own validation and review, its publish setting, and an update that reaches the listing. [The Anthropic directory section](#anthropic-directory) gives the format and the steps. |
 | OpenAI | A plugin ZIP from the same tree that Codex installs and loads, OpenAI's upload checks and review, and the hand steps of each version that goes to the directory. [The OpenAI plugin directory section](#openai-plugin-directory) gives the format and the steps. |
 
 These adapters own their credentials and vendor manifests. Package creation alone proves no
 directory listing, and a listing without source evidence proves no alignment.
+
+### SkillsMP
+
+SkillsMP has no submission step. Its crawler finds public GitHub repositories that hold a
+`SKILL.md`, and the catalog lists each one after a crawl reads it. The FAQ at
+`https://skillsmp.com/agent-skills` says that neither publishing a repository nor adding topics
+guarantees inclusion or a fixed update schedule. Stars only set the default search order. On
+29.11.2026 the catalog held repositories with 0 stars, and the crawler had read one of them within
+an hour of its creation.
+
+SkillsMP reads the default branch. Each listing links to it, such as `/tree/main`, and the search
+API takes no ref. For ohflow that branch is `main`. Right after each promotion `main` equals
+`release`, and between a merge and its promotion `main` runs ahead. That window is this channel's
+source exception, and each record of the channel names it in its note.
+
+The search API shows both the catalog's age and the listing:
+
+```bash
+curl -s "https://skillsmp.com/api/v1/skills/search?q=agent&sortBy=recent&limit=10"
+curl -s "https://skillsmp.com/api/v1/skills/search?creator=esinecan"
+```
+
+`updatedAt` is the time of the newest commit SkillsMP saw for a skill, so the first answer's newest
+`updatedAt` shows how far the last crawl reached. The second answer lists ohflow once a crawl has
+read the repository. SkillsMP exposes no source SHA or checksum, so a record takes the source SHA
+from the commit on `main` whose commit time equals the listing's `updatedAt`. Anonymous use allows
+50 searches a day.
 
 ### skills.sh
 
@@ -223,19 +260,19 @@ The CLI also installs from an archive URL, but it refuses an archive larger than
 `SKILLS_DOWNLOAD_MAX_BYTES` raises the limit. `ohflow-0.0.29.zip` has 10,512,985 bytes, so the
 CLI refuses the release asset by default.
 
-For a channel attempt, install the release tag with telemetry off and compare the locked `commit`
-with the manifest `source_sha`:
+For a channel attempt, install the release tag in an empty project with telemetry off. Record the
+locked `commit` as the observed SHA and the installed folder as the observed tree:
 
 ```bash
-DISABLE_TELEMETRY=1 npx skills add https://github.com/esinecan/ohflow/tree/ohflow-v0.0.N -a claude-code -y --json
+DISABLE_TELEMETRY=1 npx skills add https://github.com/esinecan/ohflow/tree/ohflow-v0.0.N -a codex -y --json
 python -m release.channels record --bundle bundle --records status --channel skills-sh \
   --status pending_indexing --evidence https://skills.sh/esinecan/ohflow/ohflow \
   --observed-version 0.0.N --observed-source-sha <locked commit> --observed-ref release \
-  --note "Listing not yet indexed. A Git install exposes no package checksum."
+  --observed-tree <project>/.agents/skills/ohflow --note "Listing not yet indexed."
 ```
 
-Use `published` when `https://skills.sh/esinecan/ohflow/ohflow` shows the skill. A Git install
-exposes no package SHA-256, so the alignment of this channel stays `unknown` under the rule above.
+Use `published` when `https://skills.sh/esinecan/ohflow/ohflow` shows the skill. The alignment is
+`verified` when the locked commit and the installed files match the release.
 
 ### Anthropic directory
 
@@ -256,6 +293,8 @@ reads the tree from `claude-plugin`, and OpenAI takes the same tree as that ZIP:
 | `.claude-plugin/plugin.json` | `release/claude/plugin.json` with `version` set to the release version |
 | `.codex-plugin/plugin.json` | `release/openai/plugin.json` with the name, version, description, author, links, license and keywords of `.claude-plugin/plugin.json`, and release notes that name the version and source SHA |
 | `assets/logo.png` | `release/openai/assets/logo.png`, the listing icon |
+| `.claude-plugin/marketplace.json` | a Claude Code marketplace named `ohflow` that lists this plugin from `./` |
+| `.agents/plugins/marketplace.json` | a Codex marketplace named `ohflow` that lists this plugin from `./` |
 | `README.md` | `release/claude/README.md`, which names what ohflow runs, sends and fetches |
 | `LICENSE` | the repository license |
 | `skills/ohflow/` | every bundle file except `tests/`, `.github/` and `release/`, with `RELEASE.json` |
@@ -340,9 +379,12 @@ one top-level folder with no file beside it; at most 5,000 entries, 100 MB, 512 
 20 path segments; entries that stay distinct after case and Unicode folding; the Codex manifest's
 required fields and text limits; HTTPS listing links; at most three starter prompts; a square PNG
 icon of 48 to 4096 pixels; a skill description of at most 1,024 characters; no hooks, app or MCP
-configuration; and an identity equal to `.claude-plugin/plugin.json`. `release.openai_plugin smoke`
-installs the ZIP from a local marketplace into a temporary `CODEX_HOME` with the Codex CLI, checks
-that Codex lists the skill `ohflow:ohflow`, and runs the install check from the installed copy:
+configuration; an identity equal to `.claude-plugin/plugin.json`; and, when the tree has one, a
+marketplace file that lists only this plugin. `release.openai_plugin smoke` unpacks the ZIP, adds it
+to a temporary `CODEX_HOME` as a marketplace through its own `.agents/plugins/marketplace.json`,
+installs the plugin with the Codex CLI, checks that Codex lists the skill `ohflow:ohflow`, and runs
+the install check from the installed copy. A ZIP from before the marketplace file gets a marketplace
+around it instead:
 
 ```bash
 python -m release.openai_plugin check --bundle bundle
@@ -373,6 +415,16 @@ OpenAI asks the submitting organization to contact its OpenAI representative. Th
 the uploaded manifest, so a download of the published package can match the release only file by
 file under `skills/ohflow/`.
 
+`claude-plugin` is also a plugin marketplace for Claude Code and for Codex, so their users install
+each release from GitHub without a directory and its review. `.claude-plugin/marketplace.json` and
+`.agents/plugins/marketplace.json` both name the marketplace `ohflow` and list this plugin from
+`./`. The generator writes them on every promotion, and the Codex smoke installs the plugin
+through the Codex file. The upload ZIP carries both files. OpenAI's documentation names no rule
+for them, and its upload has not run yet. Anthropic's scan sees them as JSON, a type that it
+allows. With `.claude-plugin/marketplace.json` present, `claude plugin validate` on the folder
+checks the marketplace, so the package smoke validates `.claude-plugin/plugin.json` by its path as
+well.
+
 ## Local rehearsal
 
 Run `python tests/run_tests.py -k release_foundation`. Its isolated git history contains a small
@@ -384,7 +436,9 @@ They also generate the plugin, compare its tree hash with `git write-tree`, brea
 limit and each OpenAI upload rule, run the skill from the plugin, and write, retry, advance and
 refuse `claude-plugin` commits through the fixture. They pack the plugin ZIP, refuse a candidate
 whose files differ from its manifest's list, refuse a plugin ZIP whose skill files differ from the
-portable ZIP, and retry a release from before the plugin ZIP with its two assets.
+portable ZIP, and retry a release from before the plugin ZIP with its two assets. They check that
+the Claude Code and Codex marketplace files list only this plugin, and that a tree without them
+still passes.
 
 These checks cover the publisher's decisions. The production acceptance check follows merge:
 observe the actual Actions run, immutable release and protected branch, install its downloaded
