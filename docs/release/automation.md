@@ -156,8 +156,9 @@ that result, submits through its verified vendor interface and records the attem
 
 ```bash
 python -m release.channels record --bundle bundle --records status --channel skillsmp \
-  --status pending_indexing --evidence https://example.com/listing \
-  --note "Refresh requested. Indexer exposes no source SHA or checksum."
+  --status pending_indexing \
+  --evidence "https://skillsmp.com/api/v1/skills/search?creator=esinecan" \
+  --note "No catalog sync since this release. The index exposes no source SHA or checksum."
 ```
 
 Each attempt records its UTC time, status, evidence URL, note and observed identity. Supported
@@ -183,13 +184,40 @@ Publication, review and indexing can finish at different times.
 
 | Channel | What its adapter must prove |
 |---|---|
-| SkillsMP | Listing, refresh mechanism and supported branch selection. Default-branch-only indexing requires an explicit source exception. |
+| SkillsMP | A listing whose source link reads `main`, with the window in which `main` runs ahead of `release` recorded as the channel's source exception. [The SkillsMP section](#skillsmp) gives the rule and the check. |
 | skills.sh | A tag install whose locked commit equals the manifest source SHA, complete companion files and an update that follows `release`. [The skills.sh section](#skillssh) gives the commands and the results. |
 | Anthropic | A generated plugin on `claude-plugin` that Claude Code validates and loads, the directory's own validation and review, its publish setting, and an update that reaches the listing. [The Anthropic directory section](#anthropic-directory) gives the format and the steps. |
 | OpenAI | A plugin ZIP from the same tree that Codex installs and loads, OpenAI's upload checks and review, and the hand steps of each version that goes to the directory. [The OpenAI plugin directory section](#openai-plugin-directory) gives the format and the steps. |
 
 These adapters own their credentials and vendor manifests. Package creation alone proves no
 directory listing, and a listing without source evidence proves no alignment.
+
+### SkillsMP
+
+SkillsMP has no submission step. Its crawler finds public GitHub repositories that hold a
+`SKILL.md`, and the catalog lists each one after a crawl reads it. The FAQ at
+`https://skillsmp.com/agent-skills` says that neither publishing a repository nor adding topics
+guarantees inclusion or a fixed update schedule. Stars only set the default search order. On
+29.11.2026 the catalog held repositories with 0 stars, and the crawler had read one of them within
+an hour of its creation.
+
+SkillsMP reads the default branch. Each listing links to it, such as `/tree/main`, and the search
+API takes no ref. For ohflow that branch is `main`. Right after each promotion `main` equals
+`release`, and between a merge and its promotion `main` runs ahead. That window is this channel's
+source exception, and each record of the channel names it in its note.
+
+The search API shows both the catalog's age and the listing:
+
+```bash
+curl -s "https://skillsmp.com/api/v1/skills/search?q=agent&sortBy=recent&limit=10"
+curl -s "https://skillsmp.com/api/v1/skills/search?creator=esinecan"
+```
+
+`updatedAt` is the time of the newest commit SkillsMP saw for a skill, so the first answer's newest
+`updatedAt` shows how far the last crawl reached. The second answer lists ohflow once a crawl has
+read the repository. SkillsMP exposes no source SHA or checksum, so a record takes the source SHA
+from the commit on `main` whose commit time equals the listing's `updatedAt`. Anonymous use allows
+50 searches a day.
 
 ### skills.sh
 
