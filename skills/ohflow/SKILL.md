@@ -5,19 +5,19 @@ description: Deliver a feature, or a whole design document milestone by mileston
 
 # ohflow
 
-This skill installs ohflow 0.0.72 on this computer and then hands over to ohflow's full skill. The command-line tool, the references and the scripts come from the GitHub release `ohflow-v0.0.72`.
+This skill installs ohflow 0.0.75 on this computer and then hands over to ohflow's full skill. The command-line tool, the references and the scripts come from the GitHub release `ohflow-v0.0.75`.
 
-## Install ohflow 0.0.72 once
+## Install ohflow 0.0.75 once
 
-The install folder is `~/.ohflow/releases/0.0.72/ohflow`. When it holds `SKILL.md`, go to "Use ohflow".
+The install folder is `~/.ohflow/releases/0.0.75/ohflow`. When it holds `SKILL.md`, go to "Use ohflow".
 
-Otherwise, tell the user that the installer downloads `manifest.json` and `ohflow-0.0.72.zip` (10.7 MB) once from the release https://github.com/esinecan/ohflow/releases/download/ohflow-v0.0.72, and that it unpacks the ZIP only if the ZIP's SHA-256 equals the package SHA-256 in that `manifest.json`, which is `45307b490ea45b2e6de1929fd341aed1fb99afd738a346f6d78636627e54ac76`. Run the installer only after the user agrees. Pass this program on standard input to Python 3.11 or later, as `python3 -`, or as `python -` where `python3` is missing:
+Otherwise, tell the user that the installer downloads `manifest.json` and `ohflow-0.0.75.zip` (10.7 MB) once from the release https://github.com/esinecan/ohflow/releases/download/ohflow-v0.0.75, and that it unpacks the ZIP only if the ZIP's SHA-256 equals the package SHA-256 in that `manifest.json`, which is `28d7c0cf503e75655a531770442f81c3bc3418e6f841ca823bdc15cddb5ea17e`. Run the installer only after the user agrees. Pass this program on standard input to Python 3.11 or later, as `python3 -`, or as `python -` where `python3` is missing:
 
 ```python
 import hashlib, io, json, os, pathlib, tempfile, urllib.request, zipfile
 
-version = "0.0.72"
-release = "https://github.com/esinecan/ohflow/releases/download/ohflow-v0.0.72"
+version = "0.0.75"
+release = "https://github.com/esinecan/ohflow/releases/download/ohflow-v0.0.75"
 target = pathlib.Path.home() / ".ohflow" / "releases" / version
 
 
