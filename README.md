@@ -139,29 +139,52 @@ writer's 453 k. Each of those two agents ran in its harness's usual setup on tha
 the operator's own instructions, memory and tools. The reviewer ran hermetic, without that setup,
 and read 30 k.
 
-## With your agent
+## Install
 
-ohflow is an Agent Skill, and [SKILL.md](SKILL.md) is its entry point for your agent. Install it
-with the [skills CLI](https://skills.sh) from the `release` branch. That branch only moves to a
-commit from `main` after the commit passes the test suite and the package checks, as
+ohflow is an Agent Skill, and [SKILL.md](SKILL.md) is its entry point for your agent. Every install
+below takes a validated release: the `release` and `claude-plugin` branches move only to a commit
+from `main` that passed the test suite and the package checks, as
 [validated releases](docs/release/automation.md) explains.
+
+**Claude Code**, as a plugin from the `claude-plugin` branch:
+
+```bash
+claude plugin marketplace add esinecan/ohflow@claude-plugin
+claude plugin install ohflow@ohflow
+```
+
+**Codex**, as a plugin from the same branch:
+
+```bash
+codex plugin marketplace add esinecan/ohflow --ref claude-plugin
+codex plugin add ohflow@ohflow
+```
+
+Both installs were tested with Claude Code 2.1.296 and Codex CLI 0.160.0, on Windows 11 and on
+Ubuntu 24.04. Older Codex builds have no `plugin marketplace` command.
+
+**Any agent that reads Agent Skills**, with the [skills CLI](https://skills.sh) and Node 22.20 or
+later:
 
 ```bash
 npx skills add https://github.com/esinecan/ohflow/tree/release
 ```
 
-The CLI needs Node 22.20 or later. It asks which agents to install for, or you name them with
-`-a claude-code`, `-a codex` or both. It installs into the current project, and `-g` installs for
-your user instead. Later, `npx skills update` moves the install to the newest release. To stay on
-one release, install its tag from [the releases page](https://github.com/esinecan/ohflow/releases),
-such as `https://github.com/esinecan/ohflow/tree/ohflow-v0.0.29`, and `update` leaves it there.
+It asks which agents to install for unless you name them with `-a claude-code`, `-a codex` or both,
+and it installs into the current project, or for your user with `-g`. `npx skills update` moves
+the install to the newest release. To stay on one release, install its tag from
+[the releases page](https://github.com/esinecan/ohflow/releases), such as
+`https://github.com/esinecan/ohflow/tree/ohflow-v0.0.29`. `npx skills add esinecan/ohflow` installs
+the newest commit on `main` instead, which may not have passed the release checks yet.
 
-Two shorter forms do something else. `npx skills add esinecan/ohflow` installs the newest commit on
-`main`, which may not have passed the release checks yet. `esinecan/ohflow@ohflow-v0.0.29` installs
-nothing, because the CLI reads the part after `@` as a skill name.
+**With git**, clone the `release` branch into the folder where your harness loads skills, such as
+the one Claude Code reads:
 
-You can also clone the `release` branch where your harness loads skills, for example
-`git clone -b release https://github.com/esinecan/ohflow ~/.claude/skills/ohflow` for Claude Code.
+```bash
+git clone -b release https://github.com/esinecan/ohflow ~/.claude/skills/ohflow
+```
+
+## With your agent
 
 With ohflow installed, give your agent the goal, the limits and the specs, and ask it to deliver
 them with ohflow. The agent writes the bundle, shows you what `construct` prints, and runs and
