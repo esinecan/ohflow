@@ -1,0 +1,14 @@
+{
+  "description": "Runs agent work as a plan that you can inspect, measure, resume and improve. Gated steps run on Claude Code, Codex or pi, and a fresh judge agent checks each milestone.",
+  "name": "ohflow",
+  "owner": {
+    "name": "ohflow"
+  },
+  "plugins": [
+    {
+      "description": "Runs agent work as a plan that you can inspect, measure, resume and improve. Gated steps run on Claude Code, Codex or pi, and a fresh judge agent checks each milestone.",
+      "name": "ohflow",
+      "source": "./"
+    }
+  ]
+}

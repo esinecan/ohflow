@@ -1,0 +1,20 @@
+{
+  "interface": {
+    "displayName": "ohflow"
+  },
+  "name": "ohflow",
+  "plugins": [
+    {
+      "category": "Developer Tools",
+      "name": "ohflow",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./",
+        "source": "local"
+      }
+    }
+  ]
+}
