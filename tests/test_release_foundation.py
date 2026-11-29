@@ -13,7 +13,7 @@ from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 import zipfile
 
-from release import channels, claude_plugin, package, promote
+from release import channels, claude_plugin, openai_plugin, package, promote
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "example/ohflow"
@@ -428,7 +428,8 @@ class ReleaseFoundation(unittest.TestCase):
         self.assertEqual(result["result"], "create")
         self.assertEqual(self.api.release_ref, self.new)
         self.assertTrue(self.api.releases[self.manifest["tag"]]["immutable"])
-        self.assertEqual(len(self.api.assets), 2)
+        self.assertEqual(sorted(a["name"] for a in self.api.assets.values()), sorted(package.assets(self.manifest)))
+        self.assertEqual(len(self.api.assets), 3)
         refs = [data["ref"] for path, method, data in self.api.writes if path == "/git/refs"]
         self.assertEqual(refs[-2:], ["refs/heads/release", f"refs/heads/{claude_plugin.BRANCH}"])
         uploads = [i for i, (path, _, _) in enumerate(self.api.writes) if path.startswith("https://uploads.")]
@@ -665,6 +666,168 @@ class ReleaseFoundation(unittest.TestCase):
         self.assertEqual(record["attempts"][-1]["evidence"], result["claude_plugin"]["url"])
         promotion.write_bytes(package.encoded({"result": "stale"}))
         self.assertIsNone(claude_plugin.record(self.bundle, records, promotion))
+
+    def strip_plugin(self, bundle):
+        manifest = json.loads((bundle / "manifest.json").read_bytes())
+        (bundle / manifest.pop("plugin")["file"]).unlink()
+        (bundle / "manifest.json").write_bytes(package.encoded(manifest))
+        return manifest
+
+    def candidate_of(self, files):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+        return buffer.getvalue()
+
+    def test_plugin_zip_is_listed_and_holds_the_plugin_tree(self):
+        plugin = self.manifest["plugin"]
+        self.assertEqual(package.assets(self.manifest),
+                         ["manifest.json", self.manifest["package"]["file"], plugin["file"]])
+        data = (self.bundle / plugin["file"]).read_bytes()
+        self.assertEqual(openai_plugin.archive_problems(data), [])
+        self.assertEqual(openai_plugin.read(data), self.plugin_tree())
+        files = claude_plugin.bundle_files(self.bundle)[1]
+        self.assertEqual(openai_plugin.archive(claude_plugin.tree_for(self.manifest["version"], files)), data)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            self.assertEqual({name.split("/")[0] for name in archive.namelist()}, {openai_plugin.ROOT})
+            self.assertEqual(archive.getinfo(f"ohflow/{claude_plugin.SKILL}/scripts/ohflow/shell_tee.sh").external_attr >> 16 & 0o777, 0o755)
+
+    def test_codex_manifest_shares_the_claude_identity_and_is_desktop_only(self):
+        tree = self.plugin_tree()
+        codex = json.loads(tree[openai_plugin.MANIFEST][0])
+        claude = json.loads(tree[".claude-plugin/plugin.json"][0])
+        for key in openai_plugin.IDENTITY:
+            if key in claude:
+                self.assertEqual(codex[key], claude[key], key)
+        self.assertEqual((codex["requires_local_executor"], codex["skills"]), (True, "./skills/"))
+        self.assertEqual(codex["extensions"]["com.openai"]["publication"]["release_notes"],
+                         f"ohflow {self.manifest['version']} from {self.new}")
+        self.assertEqual(openai_plugin.png_side(tree["assets/logo.png"][0]), 512)
+        self.assertEqual(openai_plugin.check(tree), [])
+        with self.assertRaisesRegex(ValueError, "must leave name"):
+            openai_plugin.entries({"release/openai/plugin.json": (b'{"name": "other"}', 0o644)}, claude, self.new)
+
+    def test_plugin_without_openai_template_stays_a_claude_plugin(self):
+        files = {name: entry for name, entry in claude_plugin.bundle_files(self.bundle)[1].items()
+                 if not name.startswith(openai_plugin.TEMPLATE + "/")}
+        tree = claude_plugin.tree_for(self.manifest["version"], files)
+        self.assertNotIn(openai_plugin.MANIFEST, tree)
+        self.assertFalse(any(name.startswith("assets/") for name in tree))
+        self.assertEqual(claude_plugin.check(tree), [])
+
+    def test_openai_check_names_each_upload_rule(self):
+        base = self.plugin_tree()
+        meta = json.loads(base[openai_plugin.MANIFEST][0])
+
+        def manifest(**changes):
+            return {openai_plugin.MANIFEST: (package.encoded({**meta, **changes}), 0o644)}
+
+        def face(**changes):
+            return manifest(interface={**meta["interface"], **changes})
+
+        wide = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + (64).to_bytes(4, "big") + (32).to_bytes(4, "big") + b"rest"
+        breaks = {
+            "Desktop only": manifest(requires_local_executor=False),
+            "differs from": manifest(version="0.0.1"),
+            '"./skills/"': manifest(skills="./other/"),
+            "25 keywords": manifest(keywords=[f"k{i}" for i in range(26)]),
+            "interface.displayName": face(displayName="x" * 31),
+            "interface.shortDescription": face(shortDescription=""),
+            "HTTPS URL": face(supportURL="http://example.invalid/support"),
+            "defaultPrompt": face(defaultPrompt=["a", "b", "c", "d"]),
+            "#RRGGBB": face(brandColor="blue"),
+            "square PNG": {"assets/logo.png": (wide, 0o644)},
+            "no hooks": {"hooks/hooks.json": (b"{}", 0o644)},
+            "1024 characters": {f"{claude_plugin.SKILL}/SKILL.md": (
+                b"---\nname: ohflow\ndescription: " + b"x" * 1025 + b"\n---\nBody\n", 0o644)},
+            "together are over 64": {"skills/" + "s" * 60 + "/SKILL.md": (
+                b"---\nname: " + b"s" * 60 + b"\ndescription: d\n---\nBody\n", 0o644)},
+        }
+        for words, change in breaks.items():
+            with self.subTest(rule=words):
+                problems = openai_plugin.check({**base, **change})
+                self.assertTrue(any(words in problem for problem in problems), problems)
+        skilless = {name: entry for name, entry in base.items() if not name.startswith("skills/")}
+        self.assertIn("the plugin holds no skills/<name>/SKILL.md", openai_plugin.check(skilless))
+
+    def test_openai_archive_rules(self):
+        def packed(names):
+            return self.candidate_of({name: b"x" for name in names})
+
+        cases = {
+            "beside the plugin folder": ["ohflow/a.md", "notes.txt"],
+            "exactly one top-level folder": ["ohflow/a.md", "other/b.md"],
+            "path segments": ["ohflow/" + "/".join(["d"] * 20) + "/f.md"],
+            "differ only by case": ["ohflow/A.md", "ohflow/a.md"],
+            "unsafe entry path": ["ohflow/../x.md"],
+        }
+        for words, names in cases.items():
+            with self.subTest(rule=words):
+                problems = openai_plugin.archive_problems(packed(names))
+                self.assertTrue(any(words in problem for problem in problems), problems)
+
+    def test_plugin_zip_with_other_skill_files_is_refused(self):
+        tree = self.plugin_tree()
+        tree[f"{claude_plugin.SKILL}/SKILL.md"] = (tree[f"{claude_plugin.SKILL}/SKILL.md"][0] + b"\nHand edit.\n", 0o644)
+        data = openai_plugin.archive(tree)
+        manifest = json.loads((self.bundle / "manifest.json").read_bytes())
+        manifest["plugin"].update(sha256=package.digest(data), size=len(data))
+        (self.bundle / manifest["plugin"]["file"]).write_bytes(data)
+        (self.bundle / "manifest.json").write_bytes(package.encoded(manifest))
+        with self.assertRaisesRegex(ValueError, "other skill files"):
+            claude_plugin.generate(self.bundle)
+
+    def test_tampered_plugin_zip_fails_verification(self):
+        path = self.bundle / self.manifest["plugin"]["file"]
+        path.write_bytes(path.read_bytes() + b"x")
+        with self.assertRaisesRegex(ValueError, "plugin checksum"):
+            package.verify(self.bundle)
+
+    def test_release_without_plugin_zip_keeps_its_two_assets_on_retry(self):
+        self.strip_plugin(self.bundle)
+        self.api = GitHubFixture(self.repo, self.revert, self.new, self.bundle)
+        self.assertEqual(self.promote()["result"], "create")
+        self.assertEqual(sorted(a["name"] for a in self.api.assets.values()),
+                         ["manifest.json", self.manifest["package"]["file"]])
+        count = len(self.api.writes)
+        self.assertEqual(self.promote()["result"], "same")
+        self.assertEqual(len(self.api.writes), count)
+
+    def test_candidate_artifact_must_hold_exactly_the_listed_assets(self):
+        files = {path.name: path.read_bytes() for path in self.bundle.iterdir()}
+        old = self.directory / "old-style"
+        shutil.copytree(self.bundle, old)
+        old_manifest = self.strip_plugin(old)
+        old_files = {path.name: path.read_bytes() for path in old.iterdir()}
+        cases = {
+            "extra file": {**files, "notes.txt": b"x"},
+            "missing plugin ZIP": {k: v for k, v in files.items() if k != self.manifest["plugin"]["file"]},
+            "plugin ZIP that the manifest does not list": {**old_files, self.manifest["plugin"]["file"]: b"x"},
+        }
+        for label, content in cases.items():
+            with self.subTest(case=label):
+                self.api.candidate = self.candidate_of(content)
+                with self.assertRaisesRegex(ValueError, "exactly the manifest and the assets it lists"):
+                    self.promote()
+                self.assertEqual(self.api.writes, [])
+        self.assertNotIn("plugin", old_manifest)
+
+    def test_openai_record_names_the_plugin_asset_and_waits_for_a_hand_upload(self):
+        result = self.promote()
+        promotion = self.directory / "promotion.json"
+        promotion.write_bytes(package.encoded(result))
+        records = self.directory / "status"
+        channels.initialize(self.bundle, records)
+        record = openai_plugin.record(self.bundle, records, promotion, REPOSITORY)
+        plugin = self.manifest["plugin"]
+        self.assertEqual((record["status"], record["alignment"]), ("manual_action", "unknown"))
+        self.assertEqual(record["attempts"][-1]["evidence"],
+                         f"https://github.com/{REPOSITORY}/releases/download/{self.manifest['tag']}/{plugin['file']}")
+        self.assertIn("Not marked for OpenAI", record["attempts"][-1]["note"])
+        self.assertIn(plugin["sha256"], record["attempts"][-1]["note"])
+        promotion.write_bytes(package.encoded({"result": "stale"}))
+        self.assertIsNone(openai_plugin.record(self.bundle, records, promotion, REPOSITORY))
 
 
 if __name__ == "__main__":

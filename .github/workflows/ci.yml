@@ -88,7 +88,7 @@ jobs:
     name: package smoke (${{ matrix.os }})
     needs: candidate
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -121,3 +121,9 @@ jobs:
         run: claude plugin validate --strict claude-plugin
       - name: Run the plugin's skill from a clean path
         run: python -m release.claude_plugin smoke --tree claude-plugin
+      - name: Check the OpenAI plugin ZIP against the upload rules
+        run: python -m release.openai_plugin check --bundle dist
+      - name: Install the pinned Codex CLI
+        run: npm install --global @openai/codex@0.160.0
+      - name: Install the plugin ZIP with Codex and run its skill
+        run: python -m release.openai_plugin smoke --bundle dist

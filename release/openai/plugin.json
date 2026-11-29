@@ -1,0 +1,32 @@
+{
+  "extensions": {
+    "com.openai": {
+      "publication": {}
+    }
+  },
+  "interface": {
+    "brandColor": "#1F4E8C",
+    "capabilities": [
+      "Read",
+      "Write",
+      "Runs local programs"
+    ],
+    "category": "Developer Tools",
+    "composerIcon": "./assets/logo.png",
+    "defaultPrompt": [
+      "Use ohflow to deliver this feature through an implement and review loop.",
+      "Build an ohflow campaign from the design document in this repository.",
+      "Audit what the last ohflow run did."
+    ],
+    "developerName": "ohflow",
+    "displayName": "ohflow",
+    "logo": "./assets/logo.png",
+    "longDescription": "ohflow runs agent work as a plan that you can inspect, measure, resume and improve. You give the goal and the limits, your agent writes the plan, and ohflow runs each step with Codex, Claude Code or pi. A gate checks the commit that each step leaves, and a fresh judge agent passes, revises or escalates each milestone.\n\nohflow runs on your own computer, so it is Desktop only. It needs Python 3.11 or later, git with a commit identity, bash (Git Bash on Windows), and the command-line tool of each harness that a workflow names, signed in. Each harness sends its prompts and the files its agent reads to its own model provider. Steps can also run on your other machines over ssh, or in containers behind a Cloudflare Worker that you deploy. ohflow has no server of its own and sends no telemetry.",
+    "privacyPolicyURL": "https://github.com/esinecan/ohflow/blob/main/docs/privacy.md",
+    "shortDescription": "Gated multi-agent workflows",
+    "supportURL": "https://github.com/esinecan/ohflow/issues",
+    "websiteURL": "https://github.com/esinecan/ohflow"
+  },
+  "requires_local_executor": true,
+  "skills": "./skills/"
+}
