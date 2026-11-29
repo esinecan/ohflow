@@ -54,7 +54,7 @@ jobs:
           permission-contents: write
           permission-administration: read
           permission-workflows: write
-      - name: Verify original validation, publish immutable assets, advance release and claude-plugin
+      - name: Verify original validation, publish immutable assets, advance release, claude-plugin and claude-directory
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TOKEN: ${{ steps.app.outputs.token }}
@@ -65,7 +65,7 @@ jobs:
       - name: Initialize four independent channel records
         if: success()
         run: python -m release.channels init --bundle release-result --records release-result/channels
-      - name: Record the claude-plugin commit in the Anthropic channel record
+      - name: Record the claude-directory commit in the Anthropic channel record
         if: success()
         run: >-
           python -m release.claude_plugin record --bundle release-result

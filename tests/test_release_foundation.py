@@ -60,7 +60,7 @@ class GitHubFixture:
         self.immutable = True
         self.fail_upload = False
         self.race_to = None
-        self.plugin_ref = None
+        self.heads = {}
         self.blobs, self.trees, self.commits = {}, {}, {}
         self.rules = promote.rulesets(42)
         self.jobs = [{"id": i + 1, "run_attempt": 1, "name": name, "conclusion": "success"}
@@ -76,6 +76,14 @@ class GitHubFixture:
                 archive.writestr(path.name, path.read_bytes())
         self.candidate = buffer.getvalue()
 
+    @property
+    def plugin_ref(self):
+        return self.heads.get(claude_plugin.BRANCH)
+
+    @plugin_ref.setter
+    def plugin_ref(self, value):
+        self.heads[claude_plugin.BRANCH] = value
+
     def ancestor(self, older, newer):
         return subprocess.run(["git", "-C", str(self.repo), "merge-base", "--is-ancestor", older, newer],
                               capture_output=True).returncode == 0
@@ -89,8 +97,10 @@ class GitHubFixture:
         return self.blobs[sha]
 
     def git_request(self, path, method, data):
-        if path == f"/git/ref/heads/{claude_plugin.BRANCH}":
-            return {"object": {"sha": self.plugin_ref}} if self.plugin_ref else None
+        managed = (claude_plugin.BRANCH, claude_plugin.DIRECTORY_BRANCH)
+        if path in {f"/git/ref/heads/{branch}" for branch in managed}:
+            head = self.heads.get(path.rsplit("/", 1)[1])
+            return {"object": {"sha": head}} if head else None
         if path.startswith("/git/commits/") and method == "GET":
             sha = path.rsplit("/", 1)[1]
             tree = (self.commits[sha]["tree"] if sha in self.commits
@@ -120,10 +130,11 @@ class GitHubFixture:
             sha = hashlib.sha1(json.dumps([data, len(self.commits)]).encode()).hexdigest()
             self.commits[sha] = deepcopy(data)
             return {"sha": sha}
-        if path == f"/git/refs/heads/{claude_plugin.BRANCH}" and method == "PATCH":
-            if data["force"] or self.commits.get(data["sha"], {}).get("parents") != [self.plugin_ref]:
+        if path in {f"/git/refs/heads/{branch}" for branch in managed} and method == "PATCH":
+            branch = path.rsplit("/", 1)[1]
+            if data["force"] or self.commits.get(data["sha"], {}).get("parents") != [self.heads.get(branch)]:
                 raise ValueError("GitHub rejected a non-fast-forward plugin write")
-            self.plugin_ref = data["sha"]
+            self.heads[branch] = data["sha"]
             return {}
         return NotImplemented
 
@@ -172,10 +183,11 @@ class GitHubFixture:
                 if self.release_ref:
                     raise ValueError("concurrent creation rejected")
                 self.release_ref = data["sha"]
-            elif data["ref"] == f"refs/heads/{claude_plugin.BRANCH}":
-                if self.plugin_ref:
+            elif data["ref"] in (f"refs/heads/{claude_plugin.BRANCH}", f"refs/heads/{claude_plugin.DIRECTORY_BRANCH}"):
+                branch = data["ref"][len("refs/heads/"):]
+                if self.heads.get(branch):
                     raise ValueError("concurrent creation rejected")
-                self.plugin_ref = data["sha"]
+                self.heads[branch] = data["sha"]
             else:
                 self.tags[data["ref"].rsplit("/", 1)[1]] = data["sha"]
             return {}
@@ -431,7 +443,8 @@ class ReleaseFoundation(unittest.TestCase):
         self.assertEqual(sorted(a["name"] for a in self.api.assets.values()), sorted(package.assets(self.manifest)))
         self.assertEqual(len(self.api.assets), 3)
         refs = [data["ref"] for path, method, data in self.api.writes if path == "/git/refs"]
-        self.assertEqual(refs[-2:], ["refs/heads/release", f"refs/heads/{claude_plugin.BRANCH}"])
+        self.assertEqual(refs[-3:], ["refs/heads/release", f"refs/heads/{claude_plugin.BRANCH}",
+                                     f"refs/heads/{claude_plugin.DIRECTORY_BRANCH}"])
         uploads = [i for i, (path, _, _) in enumerate(self.api.writes) if path.startswith("https://uploads.")]
         release = next(i for i, (_, _, data) in enumerate(self.api.writes)
                        if isinstance(data, dict) and data.get("ref") == "refs/heads/release")
@@ -713,10 +726,77 @@ class ReleaseFoundation(unittest.TestCase):
         channels.initialize(self.bundle, records)
         record = claude_plugin.record(self.bundle, records, promotion)
         self.assertEqual((record["status"], record["alignment"]), ("unknown", "unknown"))
+        self.assertEqual(record["observed"]["ref"], claude_plugin.DIRECTORY_BRANCH)
+        self.assertEqual(record["attempts"][-1]["evidence"], result["claude_directory"]["url"])
+        del result["claude_directory"]
+        promotion.write_bytes(package.encoded(result))
+        record = claude_plugin.record(self.bundle, records, promotion)
         self.assertEqual(record["observed"]["ref"], claude_plugin.BRANCH)
-        self.assertEqual(record["attempts"][-1]["evidence"], result["claude_plugin"]["url"])
         promotion.write_bytes(package.encoded({"result": "stale"}))
         self.assertIsNone(claude_plugin.record(self.bundle, records, promotion))
+
+    def directory_tree(self, bundle=None):
+        return claude_plugin.generate_directory(bundle or self.bundle)[1]
+
+    def test_directory_plugin_holds_only_what_an_organization_that_is_not_verified_may_ship(self):
+        tree = self.directory_tree()
+        self.assertEqual(sorted(tree), [".claude-plugin/icon.png", ".claude-plugin/plugin.json", "LICENSE", "README.md",
+                                        f"{claude_plugin.SKILL}/RELEASE.json", f"{claude_plugin.SKILL}/SKILL.md"])
+        self.assertEqual((claude_plugin.check(tree), claude_plugin.check_directory(tree)), ([], []))
+        skill = tree[f"{claude_plugin.SKILL}/SKILL.md"][0].decode("utf-8")
+        package_file = self.manifest["package"]["file"]
+        url = f"https://github.com/esinecan/ohflow/releases/download/{self.manifest['tag']}/{package_file}"
+        for value in (self.manifest["version"], self.manifest["package"]["sha256"], url):
+            self.assertIn(value, skill)
+        self.assertIsNone(claude_plugin.TOKEN.search(skill + tree["README.md"][0].decode("utf-8")))
+        source = claude_plugin.bundle_files(self.bundle)[1]
+        self.assertEqual(claude_plugin.skill_description(tree[f"{claude_plugin.SKILL}/SKILL.md"][0]),
+                         claude_plugin.skill_description(source["SKILL.md"][0]))
+        self.assertEqual(json.loads(tree[f"{claude_plugin.SKILL}/RELEASE.json"][0])["source_sha"], self.new)
+        self.assertEqual(json.loads(tree[".claude-plugin/plugin.json"][0]),
+                         json.loads(self.plugin_tree()[".claude-plugin/plugin.json"][0]))
+
+    def test_directory_check_names_each_rule_for_an_organization_that_is_not_verified(self):
+        base = self.directory_tree()
+        breaks = {
+            "ships only Markdown": {"skills/ohflow/run.py": (b"print(1)\n", 0o644)},
+            "starts with #!": {"skills/ohflow/run.md": (b"#!/bin/sh\n", 0o644)},
+            "AGENTS.md": {"skills/ohflow/AGENTS.md": (b"rules\n", 0o644)},
+            "package-manager file": {"package.json": (b"{}", 0o644)},
+            "requirements": {"skills/ohflow/requirements-dev.txt": (b"x\n", 0o644)},
+            "run code": {"hooks/hooks.json": (b"{}", 0o644)},
+        }
+        for words, change in breaks.items():
+            with self.subTest(rule=words):
+                problems = claude_plugin.check_directory({**base, **change})
+                self.assertTrue(any(words.split()[0] in problem for problem in problems), problems)
+
+    def test_directory_installer_installs_the_release_once_and_refuses_another_download(self):
+        out = self.directory / "claude-directory"
+        claude_plugin.write(self.directory_tree(), out)
+        self.assertEqual(claude_plugin.smoke_directory(out, self.bundle)["version"], self.manifest["version"])
+        program = claude_plugin.installer(self.directory_tree())
+        forged = program.replace(self.manifest["package"]["sha256"], "0" * 64)
+        home = self.directory / "forged-home"
+        archive = (self.bundle / self.manifest["package"]["file"]).resolve().as_uri()
+        with self.assertRaisesRegex(ValueError, "another SHA-256"):
+            claude_plugin.run_installer(forged, home, archive)
+        self.assertFalse((home / ".ohflow").exists())
+
+    def test_promotion_writes_the_directory_branch_after_the_plugin_branch(self):
+        result = self.promote()["claude_directory"]
+        self.assertEqual((result["result"], result["branch"]), ("create", claude_plugin.DIRECTORY_BRANCH))
+        self.assertEqual(self.api.heads[claude_plugin.DIRECTORY_BRANCH], result["commit"])
+        self.assertEqual(self.api.commits[result["commit"]]["tree"], claude_plugin.tree_sha(self.directory_tree()))
+        count = len(self.api.writes)
+        self.assertEqual(self.promote()["claude_directory"]["result"], "same")
+        self.assertEqual(len(self.api.writes), count)
+
+    def test_missing_directory_ruleset_stops_promotion_before_writes(self):
+        self.api.rules = [r for r in self.api.rules if r["name"] != "ohflow claude-directory branch"]
+        with self.assertRaisesRegex(ValueError, "Install active ruleset 'ohflow claude-directory branch'"):
+            self.promote()
+        self.assertEqual(self.api.writes, [])
 
     def strip_plugin(self, bundle):
         manifest = json.loads((bundle / "manifest.json").read_bytes())

@@ -81,6 +81,8 @@ def rulesets(app_id):
             rule("ohflow release tag creation", "tag", "refs/tags/ohflow-v*", ["creation"], app),
             rule("ohflow immutable release tags", "tag", "refs/tags/ohflow-v*", ["update", "deletion"], []),
             rule("ohflow claude-plugin branch", "branch", f"refs/heads/{claude_plugin.BRANCH}",
+                 ["creation", "update", "deletion"], app),
+            rule("ohflow claude-directory branch", "branch", f"refs/heads/{claude_plugin.DIRECTORY_BRANCH}",
                  ["creation", "update", "deletion"], app)]
 
 
@@ -274,6 +276,9 @@ def promote(reader, writer, repository, run_id, app_id, bundle, ruleset_policy=N
               "validation_url": run["html_url"]}
     if decision != "stale":
         result["claude_plugin"] = claude_plugin.publish(reader, writer, repository, bundle)
+        directory = claude_plugin.publish_directory(reader, writer, repository, bundle)
+        if directory:
+            result["claude_directory"] = directory
     return result
 
 

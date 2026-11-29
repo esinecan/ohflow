@@ -251,7 +251,8 @@ def check_directory(tree):
 
 
 def installer(tree):
-    blocks = re.findall(r"(?ms)^```python\n(.*?)^```", tree[f"{SKILL}/SKILL.md"][0].decode("utf-8"))
+    text = tree[f"{SKILL}/SKILL.md"][0].decode("utf-8").replace("\r\n", "\n")
+    blocks = re.findall(r"(?ms)^```python\n(.*?)^```", text)
     if len(blocks) != 1:
         raise ValueError(f"{SKILL}/SKILL.md must hold one python block, the installer")
     return blocks[0]
