@@ -1,20 +1,28 @@
 # ohflow
 
-ohflow runs agent work as a plan you can inspect, measure, resume and improve, on your own
-machines and on cloud agents. It is for people who already do substantial work with Claude Code or
-Codex and want several agents on one change, with evidence behind every result.
+You have a substantial task ahead. Whether you [got grilled](https://www.skills.sh/mattpocock/skills/grill-me) by Matt
+Pocock, or had ten thousand meetings with your stakeholders, or just decided to automate your social
+media reels, you ended up with specs that define your task. ohflow will decompose it into an agentic
+workflow plan you can inspect, measure, resume and improve, on your own machines and on cloud
+agents. It is for people who already do substantial work with Claude Code or Codex and wants to
+scale up. The overall process aims to make intelligent trade-offs regarding
+[cognitive debt](https://arxiv.org/pdf/2610.37888) even with relatively low effort on the user's
+side. A dedicated dashboard is served throughout the run, where the user can see the plan and
+monitor each agent progress.
 
-**Every run leaves evidence you can read.** A run writes a run log, serves a live dashboard and
-ends with an exit report that gives each agent's time, tokens and gate result. An agent's final
-message is a claim, so a gate checks the commit the agent left before the step passes. A stopped
-run resumes from its run directory. A fresh judge agent reads the evidence after each milestone
-and sends the milestone back with revised briefs when the result misses the bar.
+Simultaneously, a lot of emphasis is placed on the UX of your orchestrator agent. A run writes a run
+log, and ends with an exit report that gives each agent's time, tokens and gate result. When an
+agent is done, their last message is a claim on what they're delivering. A mechanical check is
+placed by the orchestrator agent beforehand to test this claim. By default, a separate reviewer
+agent critically evaluates the delivered work after each step, and as these steps accumulate
+milestones are reached. A fresh judge agent reads the evidence after each milestone and sends the
+milestone back with revised briefs when the result misses the bar.
 
-**One plan places the work on your machines and in the cloud.** You give the goal and the limits.
-Your agent, the orchestrator agent, proposes who does what where, and writes the plan as a spec
-bundle that names a box and a harness for each step. ohflow runs each step with Claude Code, Codex or pi on this machine, with
-pi-durable on your other machines over ssh, or with Claude Code, Codex or pi in containers behind a
-Cloudflare Worker that you deploy.
+The skill contains information to guide your agent through onboarding your local machine, remote
+machines (via ssh), and creating and onboarding durable Pi/Codex/Claude code agents via Cloudflare
+Workers. You give the goal and the limits. Your orchestrator agent, proposes who does what where,
+and writes the plan as a spec bundle that names a box (e.g. your old laptop turned on again) and a
+harness (e.g. pi-durable) for each step.
 
 ![The dashboard of a finished milestone: Codex implemented, Claude Code reviewed, and an independent gate passed three checks](docs/example-run/dashboard.png)
 
