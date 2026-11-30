@@ -4,23 +4,23 @@ You have a substantial task ahead. Whether you [got grilled](https://www.skills.
 Pocock, or had ten thousand meetings with your stakeholders, or just decided to automate your social
 media reels, you ended up with specs that define your task. ohflow will decompose it into an agentic
 workflow plan you can inspect, measure, resume and improve, on your own machines and on cloud
-agents. It is for people who already do substantial work with Claude Code or Codex and wants to
+agents. It is for people who already do substantial work with Claude Code or Codex and want to
 scale up. The overall process aims to make intelligent trade-offs regarding
 [cognitive debt](https://arxiv.org/pdf/2610.37888) even with relatively low effort on the user's
 side. A dedicated dashboard is served throughout the run, where the user can see the plan and
-monitor each agent progress.
+monitor each agent's progress.
 
 Simultaneously, a lot of emphasis is placed on the UX of your orchestrator agent. A run writes a run
 log, and ends with an exit report that gives each agent's time, tokens and gate result. When an
 agent is done, their last message is a claim on what they're delivering. A mechanical check is
-placed by the orchestrator agent beforehand to test this claim. By default, a separate reviewer
-agent critically evaluates the delivered work after each step, and as these steps accumulate
-milestones are reached. A fresh judge agent reads the evidence after each milestone and sends the
+placed by the orchestrator agent beforehand to test this claim. By default, each milestone pairs
+an implementer with a separate reviewer agent that critically evaluates the delivered work. A fresh
+judge agent reads the evidence after each milestone and sends the
 milestone back with revised briefs when the result misses the bar.
 
-The skill contains information to guide your agent through onboarding your local machine, remote
-machines (via ssh), and creating and onboarding durable Pi/Codex/Claude code agents via Cloudflare
-Workers. You give the goal and the limits. Your orchestrator agent, proposes who does what where,
+The ohflow skill contains information to guide your agent through onboarding your local machine,
+remote machines (via ssh), and creating and onboarding durable pi/Codex/Claude Code agents via
+Cloudflare Workers. You give the goal and the limits. Your orchestrator agent proposes who does what where,
 and writes the plan as a spec bundle that names a box (e.g. your old laptop turned on again) and a
 harness (e.g. pi-durable) for each step.
 
