@@ -7,17 +7,17 @@ Worker that you deploy. A gate checks the commit that each step leaves, and a fr
 passes, revises or escalates each milestone.
 
 This plugin holds one skill, `ohflow`, in Markdown. The first time you use it, the skill asks you
-before it downloads ohflow 0.0.75 from its GitHub release. It checks the download's SHA-256,
-unpacks it into `.ohflow/releases/0.0.75/ohflow` under your home folder, and then follows the
+before it downloads ohflow 0.0.76 from its GitHub release. It checks the download's SHA-256,
+unpacks it into `.ohflow/releases/0.0.76/ohflow` under your home folder, and then follows the
 full ohflow skill there. The full guide, the quickstart and the source are at
 https://github.com/esinecan/ohflow.
 
 ## What it downloads
 
-- Once per ohflow version, after you agree: `manifest.json` and https://github.com/esinecan/ohflow/releases/download/ohflow-v0.0.75/ohflow-0.0.75.zip (10.7 MB), both from the
-  release `ohflow-v0.0.75`. The installer unpacks the ZIP only if its SHA-256 equals the package SHA-256 in
-  that `manifest.json`, which is `28d7c0cf503e75655a531770442f81c3bc3418e6f841ca823bdc15cddb5ea17e` for this version. It never clones a repository.
-- The installer writes only to `.ohflow/releases/0.0.75` in your home folder. The folder of an
+- Once per ohflow version, after you agree: `manifest.json` and https://github.com/esinecan/ohflow/releases/download/ohflow-v0.0.76/ohflow-0.0.76.zip (10.7 MB), both from the
+  release `ohflow-v0.0.76`. The installer unpacks the ZIP only if its SHA-256 equals the package SHA-256 in
+  that `manifest.json`, which is `bbbb3b8250edf61e66299df513338ccac0af85a75d5ac48bb371732540c455ee` for this version. It never clones a repository.
+- The installer writes only to `.ohflow/releases/0.0.76` in your home folder. The folder of an
   earlier version stays until you delete it.
 
 ## What it needs
